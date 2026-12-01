@@ -7,11 +7,10 @@ import (
 
 	"github.com/opsway-io/monitoring/internal/check"
 	"github.com/opsway-io/monitoring/internal/entities"
-	"github.com/opsway-io/monitoring/internal/incident"
 	"github.com/opsway-io/monitoring/internal/monitor"
 	"github.com/opsway-io/monitoring/internal/notification/email"
 	"github.com/opsway-io/monitoring/internal/notification/email/templates"
-	"github.com/opsway-io/monitoring/internal/team"
+	"github.com/opsway-io/monitoring/pkg/hubsdk"
 	"github.com/sirupsen/logrus"
 )
 
@@ -20,35 +19,35 @@ type WeeklyWorker interface {
 }
 
 type weeklyWorker struct {
-	logger          *logrus.Entry
-	teamService     team.Service
-	monitorService  monitor.Service
-	checkService    check.Service
-	incidentService incident.Service
-	emailSender     email.Sender
-	interval        time.Duration
-	applicationURL  string
+	logger         *logrus.Entry
+	hubSDK         *hubsdk.Client
+	reportRepo     Repository
+	monitorService monitor.Service
+	checkService   check.Service
+	emailSender    email.Sender
+	interval       time.Duration
+	applicationURL string
 }
 
 func NewWeeklyWorker(
 	logger *logrus.Entry,
-	teamService team.Service,
+	hubSDK *hubsdk.Client,
+	reportRepo Repository,
 	monitorService monitor.Service,
 	checkService check.Service,
-	incidentService incident.Service,
 	emailSender email.Sender,
 	interval time.Duration,
 	applicationURL string,
 ) WeeklyWorker {
 	return &weeklyWorker{
-		logger:          logger.WithField("component", "weekly_report_worker"),
-		teamService:     teamService,
-		monitorService:  monitorService,
-		checkService:    checkService,
-		incidentService: incidentService,
-		emailSender:     emailSender,
-		interval:        interval,
-		applicationURL:  applicationURL,
+		logger:         logger.WithField("component", "weekly_report_worker"),
+		hubSDK:         hubSDK,
+		reportRepo:     reportRepo,
+		monitorService: monitorService,
+		checkService:   checkService,
+		emailSender:    emailSender,
+		interval:       interval,
+		applicationURL: applicationURL,
 	}
 }
 
@@ -72,45 +71,36 @@ func (w *weeklyWorker) Start(ctx context.Context) error {
 func (w *weeklyWorker) generateAndSendReports(ctx context.Context) {
 	w.logger.Info("generating weekly reports for all teams")
 
-	for {
-		// Fetch teams. We don't have a GetTeamsPaginated without query? Let's use GetMonitors to find active teams, or maybe just teamService.
-		// Wait, teamService.GetUsersByID needs team ID. Let's assume we can get all teams or just get all monitors and group by team.
-		// A cleaner way is fetching all teams, but let's just group from monitors.
-		// Get monitors by states
-		monitorsList, err := w.monitorService.GetMonitorsByStates(ctx, []entities.MonitorState{entities.MonitorStateActive, entities.MonitorStateInactive, entities.MonitorStateMaintenance})
-		if err != nil {
-			w.logger.WithError(err).Error("failed to fetch monitors")
-			return
-		}
+	monitorsList, err := w.monitorService.GetMonitorsByStates(ctx, []entities.MonitorState{
+		entities.MonitorStateActive,
+		entities.MonitorStateInactive,
+		entities.MonitorStateMaintenance,
+	})
+	if err != nil {
+		w.logger.WithError(err).Error("failed to fetch monitors")
+		return
+	}
 
-		if len(*monitorsList) == 0 {
-			break
-		}
+	if monitorsList == nil || len(*monitorsList) == 0 {
+		return
+	}
 
-		teamMonitors := make(map[uint][]entities.Monitor)
-		for _, m := range *monitorsList {
-			teamMonitors[m.TeamID] = append(teamMonitors[m.TeamID], m)
-		}
+	teamMonitors := make(map[uint][]entities.Monitor)
+	for _, m := range *monitorsList {
+		teamMonitors[m.TeamID] = append(teamMonitors[m.TeamID], m)
+	}
 
-		end := time.Now()
-		start := end.Add(-7 * 24 * time.Hour)
-		startStr := start.Format(time.RFC3339)
-		endStr := end.Format(time.RFC3339)
+	end := time.Now()
+	start := end.Add(-7 * 24 * time.Hour)
+	startStr := start.Format(time.RFC3339)
+	endStr := end.Format(time.RFC3339)
 
-		for teamID, mList := range teamMonitors {
-			w.sendReportForTeam(ctx, teamID, mList, startStr, endStr, start, end)
-		}
-
-		break // since we got all monitors in one go
+	for teamID, mList := range teamMonitors {
+		w.sendReportForTeam(ctx, teamID, mList, startStr, endStr, start, end)
 	}
 }
 
 func (w *weeklyWorker) sendReportForTeam(ctx context.Context, teamID uint, monitors []entities.Monitor, startStr, endStr string, start, end time.Time) {
-	teamEntity, err := w.teamService.GetByID(ctx, teamID)
-	if err == nil && teamEntity != nil && !teamEntity.IsWeeklyReportEnabled() {
-		return
-	}
-
 	// 1. Gather stats
 	uptimeStats, err := w.checkService.GetByTeamIDMonitorsUptime(ctx, teamID, startStr, endStr)
 	if err != nil {
@@ -118,7 +108,7 @@ func (w *weeklyWorker) sendReportForTeam(ctx context.Context, teamID uint, monit
 		return
 	}
 
-	incidentStats, err := w.incidentService.GetByTeamIDMonitorsIncidentStats(ctx, teamID, startStr, endStr)
+	incidentStats, err := w.reportRepo.GetIncidentStatsByTeamID(ctx, teamID, startStr, endStr)
 	if err != nil {
 		w.logger.WithError(err).Error("failed to get incident stats")
 		return
@@ -129,16 +119,31 @@ func (w *weeklyWorker) sendReportForTeam(ctx context.Context, teamID uint, monit
 	monitorsUp := 0
 	monitorsDown := 0
 
+	downMonitorIDs := make(map[uint]struct{})
+	if activeMonitorIDs, err := w.reportRepo.GetUnresolvedIncidentMonitorIDsByTeamID(ctx, teamID); err != nil {
+		w.logger.WithError(err).Warn("failed to get active incidents for weekly report")
+	} else {
+		for _, id := range activeMonitorIDs {
+			downMonitorIDs[id] = struct{}{}
+		}
+	}
+
 	for _, m := range monitors {
-		if m.State == entities.MonitorStateActive { // Active
-			monitorsUp++
+		if m.State == entities.MonitorStateActive {
+			if _, isDown := downMonitorIDs[m.ID]; isDown {
+				monitorsDown++
+			} else {
+				monitorsUp++
+			}
 		}
 	}
 
 	totalMonitorsWithData := 0
-	for _, u := range *uptimeStats {
-		totalUptime += float64(u.UptimePercentage)
-		totalMonitorsWithData++
+	if uptimeStats != nil {
+		for _, u := range *uptimeStats {
+			totalUptime += float64(u.UptimePercentage)
+			totalMonitorsWithData++
+		}
 	}
 
 	averageUptime := 100.0
@@ -148,31 +153,25 @@ func (w *weeklyWorker) sendReportForTeam(ctx context.Context, teamID uint, monit
 
 	totalIncidents := 0
 	resolvedIncidents := 0
-	for _, inc := range *incidentStats {
-		totalIncidents += inc.Count
+	if incidentStats != nil {
+		for _, inc := range *incidentStats {
+			totalIncidents += inc.Count
+			resolvedIncidents += inc.ResolvedCount
+		}
 	}
 
-	// 3. Get team users
-	offset := 0
-	limit := 100
-	query := ""
-	users, err := w.teamService.GetUsersByID(ctx, teamID, &offset, &limit, &query, nil)
-	if err != nil || len(*users) == 0 {
+	// 3. Get team users via Hub SDK
+	if w.hubSDK == nil {
+		return
+	}
+	members, err := w.hubSDK.GetTeamMembers(ctx, teamID)
+	if err != nil || len(members) == 0 {
 		return
 	}
 
 	dashboardURL := fmt.Sprintf("%s/dashboard", w.applicationURL)
-	teamName := "Your Team"
-	if teamEntity != nil {
-		if teamEntity.DisplayName != nil && *teamEntity.DisplayName != "" {
-			teamName = *teamEntity.DisplayName
-		} else if teamEntity.Name != "" {
-			teamName = teamEntity.Name
-		}
-	}
-
 	tpl := &templates.WeeklyReportTemplate{
-		TeamName:          teamName,
+		TeamName:          fmt.Sprintf("Team #%d", teamID),
 		StartDate:         start.Format("Jan 02, 2006"),
 		EndDate:           end.Format("Jan 02, 2006"),
 		DashboardURL:      dashboardURL,
@@ -185,9 +184,11 @@ func (w *weeklyWorker) sendReportForTeam(ctx context.Context, teamID uint, monit
 	}
 
 	// 4. Send emails
-	for _, u := range *users {
-		err = w.emailSender.Send(ctx, "", u.Email, tpl)
-		if err != nil {
+	for _, member := range members {
+		if member.Email == "" {
+			continue
+		}
+		if err := w.emailSender.Send(ctx, "", member.Email, tpl); err != nil {
 			w.logger.WithError(err).Error("failed to send weekly report email")
 		}
 	}

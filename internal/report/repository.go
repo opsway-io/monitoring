@@ -16,6 +16,8 @@ type Repository interface {
 	Create(ctx context.Context, rep *entities.Report) error
 	Update(ctx context.Context, rep *entities.Report) error
 	Delete(ctx context.Context, teamID, reportID uint) error
+	GetIncidentStatsByTeamID(ctx context.Context, teamID uint, start, end string) (*[]entities.MonitorIncident, error)
+	GetUnresolvedIncidentMonitorIDsByTeamID(ctx context.Context, teamID uint) ([]uint, error)
 }
 
 type RepositoryImpl struct {
@@ -81,4 +83,33 @@ func (r *RepositoryImpl) GetByID(ctx context.Context, id uint) (*entities.Report
 
 func (r *RepositoryImpl) Update(ctx context.Context, rep *entities.Report) error {
 	return r.db.WithContext(ctx).Save(rep).Error
+}
+
+func (r *RepositoryImpl) GetIncidentStatsByTeamID(ctx context.Context, teamID uint, start, end string) (*[]entities.MonitorIncident, error) {
+	var incidents []entities.MonitorIncident
+	err := r.db.WithContext(ctx).Table("incidents").Select(`
+		monitor_id,
+		count(id) as count,
+		count(CASE WHEN resolved = true THEN 1 END) as resolved_count`).
+		Where("team_id = ?", teamID).
+		Where("monitor_id IS NOT NULL").
+		Where("created_at BETWEEN ? AND ?", start, end).
+		Group("monitor_id").
+		Find(&incidents).Error
+	if err != nil {
+		return nil, err
+	}
+	return &incidents, nil
+}
+
+func (r *RepositoryImpl) GetUnresolvedIncidentMonitorIDsByTeamID(ctx context.Context, teamID uint) ([]uint, error) {
+	var monitorIDs []uint
+	err := r.db.WithContext(ctx).Table("incidents").
+		Distinct("monitor_id").
+		Where("team_id = ? AND resolved = ? AND monitor_id IS NOT NULL", teamID, false).
+		Pluck("monitor_id", &monitorIDs).Error
+	if err != nil {
+		return nil, err
+	}
+	return monitorIDs, nil
 }
