@@ -53,7 +53,18 @@ func runAPI(cmd *cobra.Command, args []string) {
 	if err != nil {
 		logger.WithError(err).Fatal("failed to connect to opsway_monitoring postgres")
 	}
-	_ = db.AutoMigrate(&entities.MonitoringTenantSettings{})
+	_ = db.AutoMigrate(
+		&entities.MonitoringTenantSettings{},
+		&entities.Monitor{},
+		&entities.MonitorSettings{},
+		&entities.MonitorStep{},
+		&entities.Incident{},
+		&entities.Report{},
+		&entities.StatusPage{},
+		&entities.Maintenance{},
+		&entities.MaintenanceSettings{},
+		&entities.Heartbeat{},
+	)
 
 	chDSN := os.Getenv("CLICKHOUSE_DSN")
 	var chDB = db
