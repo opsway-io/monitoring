@@ -54,27 +54,20 @@ func TestRepositoryIntegration(t *testing.T) {
 
 	// Migrate schema
 	err = db.AutoMigrate(
-		&entities.Team{},
 		&entities.Monitor{},
 		&entities.MonitorSettings{},
-		&entities.MonitorSettingsHeader{},
-		&entities.MonitorSettingsBody{},
-		&entities.MonitorSettingsTLS{},
+		&entities.MonitorStep{},
 		&entities.MonitorAssertion{},
+		&entities.MonitorVariable{},
 	)
 	require.NoError(t, err)
 
-	// Seed data
-	team := entities.Team{
-		Name: "test-team",
-	}
-	require.NoError(t, db.Create(&team).Error)
-
 	// 3. Test Repository
 	repo := monitor.NewRepository(db)
+	const teamID uint = 1
 
 	m := &entities.Monitor{
-		TeamID: team.ID,
+		TeamID: teamID,
 		Name:   "Test Monitor",
 		State:  entities.MonitorStateActive,
 	}
@@ -85,7 +78,7 @@ func TestRepositoryIntegration(t *testing.T) {
 	assert.NotZero(t, m.ID)
 
 	// Get
-	fetched, err := repo.GetMonitorAndSettingsByTeamIDAndID(ctx, team.ID, m.ID)
+	fetched, err := repo.GetMonitorAndSettingsByTeamIDAndID(ctx, teamID, m.ID)
 	assert.NoError(t, err)
 	assert.Equal(t, m.Name, fetched.Name)
 }

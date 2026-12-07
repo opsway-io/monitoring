@@ -281,6 +281,26 @@ func (_m *Repository) Update(ctx context.Context, _a1 *entities.Maintenance) err
 	return r0
 }
 
+// GetUnreminded provides a mock function with given fields: ctx, now, reminderWindow
+func (_m *Repository) GetUnreminded(ctx context.Context, now time.Time, reminderWindow time.Duration) (*[]entities.Maintenance, error) {
+	ret := _m.Called(ctx, now, reminderWindow)
+	var r0 *[]entities.Maintenance
+	if ret.Get(0) != nil {
+		r0 = ret.Get(0).(*[]entities.Maintenance)
+	}
+	return r0, ret.Error(1)
+}
+
+// GetUnconcluded provides a mock function with given fields: ctx, now
+func (_m *Repository) GetUnconcluded(ctx context.Context, now time.Time) (*[]entities.Maintenance, error) {
+	ret := _m.Called(ctx, now)
+	var r0 *[]entities.Maintenance
+	if ret.Get(0) != nil {
+		r0 = ret.Get(0).(*[]entities.Maintenance)
+	}
+	return r0, ret.Error(1)
+}
+
 // NewRepository creates a new instance of Repository. It also registers a testing interface on the mock and a cleanup function to assert the mocks expectations.
 // The first argument is typically a *testing.T value.
 func NewRepository(t interface {

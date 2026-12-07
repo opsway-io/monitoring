@@ -27,11 +27,13 @@ func NewClient(ctx context.Context, conf Config) (*redis.Client, error) {
 			SentinelAddrs: []string{fmt.Sprintf("%s:%d", conf.Host, conf.Port)},
 			MaxRetries:    -1, // Keep retrying...,
 			Password:      conf.Password,
+			DB:            conf.DB,
 		})
 	} else {
 		cli = redis.NewClient(&redis.Options{
 			Addr:     fmt.Sprintf("%s:%d", conf.Host, conf.Port),
 			Password: conf.Password,
+			DB:       conf.DB,
 		})
 	}
 

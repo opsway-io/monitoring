@@ -18,8 +18,8 @@ type StatusPage struct {
 	FooterHTML           string `gorm:"default:''"`
 	CustomComponentsHTML string `gorm:"default:''"`
 	ShowBranding         bool   `gorm:"default:true"`
-	IsPrivate            bool   `gorm:"default:false"`
-	PasswordHash         string `gorm:"default:''"`
+	IsPrivate            bool   `gorm:"default:false" json:"isPrivate"`
+	PasswordHash         string `gorm:"default:''" json:"-"`
 	SupportURL           string `gorm:"default:''"`
 
 	Groups   []StatusPageGroup `gorm:"constraint:OnDelete:CASCADE"`

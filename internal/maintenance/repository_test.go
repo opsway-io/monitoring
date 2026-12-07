@@ -54,20 +54,17 @@ func TestRepositoryIntegration(t *testing.T) {
 	require.NoError(t, err)
 
 	// Migrate schema
-	err = db.AutoMigrate(&entities.Team{}, &entities.Monitor{}, &entities.Maintenance{}, &entities.MaintenanceSettings{})
+	err = db.AutoMigrate(&entities.Monitor{}, &entities.Maintenance{}, &entities.MaintenanceSettings{})
 	require.NoError(t, err)
 
 	// 3. Test Repository
 	repo := maintenance.NewRepository(db)
 
-	tm := &entities.Team{
-		Name: "test-team",
-	}
-	require.NoError(t, db.Create(tm).Error)
+	const teamID uint = 1
 
 	now := time.Now()
 	m := &entities.Maintenance{
-		TeamID: tm.ID,
+		TeamID: teamID,
 		Title:  "Database Upgrade",
 		Settings: entities.MaintenanceSettings{
 			StartAt: now.Add(-1 * time.Hour), // Started 1 hour ago

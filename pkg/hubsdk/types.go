@@ -45,11 +45,25 @@ func (id *Identity) HasProductAccess(product string) bool {
 		return true
 	}
 	if len(id.Entitlements) > 0 {
-		if ent, ok := id.Entitlements[product]; ok && !ent.Enabled {
-			return false
+		ent, ok := id.Entitlements[product]
+		return ok && ent.Enabled
+	}
+	return false
+}
+
+func (id *Identity) HasScope(required string) bool {
+	if id == nil {
+		return false
+	}
+	if id.AuthMethod != "api_key" {
+		return true
+	}
+	for _, s := range id.Scopes {
+		if s == "all" || s == "admin" || s == required {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 type ValidateAPIKeyResponse struct {

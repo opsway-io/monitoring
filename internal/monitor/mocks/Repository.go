@@ -266,6 +266,12 @@ func (_m *Repository) Update(ctx context.Context, teamID uint, monitorID uint, _
 	return r0
 }
 
+// CreateBulk provides a mock function with given fields: ctx, monitors
+func (_m *Repository) CreateBulk(ctx context.Context, monitors []*entities.Monitor) error {
+	ret := _m.Called(ctx, monitors)
+	return ret.Error(0)
+}
+
 // NewRepository creates a new instance of Repository. It also registers a testing interface on the mock and a cleanup function to assert the mocks expectations.
 // The first argument is typically a *testing.T value.
 func NewRepository(t interface {

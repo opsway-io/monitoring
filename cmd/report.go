@@ -3,16 +3,11 @@ package cmd
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gammazero/workerpool"
 	"github.com/opsway-io/monitoring/internal/check"
-	"github.com/opsway-io/monitoring/internal/connectors/clickhouse"
-	"github.com/opsway-io/monitoring/internal/connectors/postgres"
-	connectorRedis "github.com/opsway-io/monitoring/internal/connectors/redis"
 	"github.com/opsway-io/monitoring/internal/entities"
 	"github.com/opsway-io/monitoring/internal/event"
 	"github.com/opsway-io/monitoring/internal/event/events"
@@ -38,38 +33,17 @@ func runReport(cmd *cobra.Command, args []string) {
 		ctx = context.Background()
 	}
 
-	l := logrus.New().WithField("service", "opsway-monitoring-report")
+	rootLogger := logrus.New()
+	l := rootLogger.WithField("service", "opsway-monitoring-report")
 
-	pgDSN := envOrDefault("POSTGRES_DSN", "host=localhost user=opsway_monitoring password=pass dbname=opsway_monitoring port=5432 sslmode=disable")
-	db, err := postgres.NewClient(ctx, postgres.Config{DSN: pgDSN})
-	if err != nil {
-		l.WithError(err).Fatal("failed to connect to opsway_monitoring postgres")
-	}
-	_ = db.AutoMigrate(&entities.Report{})
+	db := connectPostgres(ctx, l, false)
+	chDB := connectClickHouse(ctx, l, true)
+	redisClient := connectRedis(ctx, l, true)
 
-	chDSN := envOrDefault("CLICKHOUSE_DSN", "")
-	if chDSN == "" {
-		l.Fatal("CLICKHOUSE_DSN is required for the report worker")
-	}
-	chDB, err := clickhouse.NewClient(ctx, clickhouse.Config{DSN: chDSN})
-	if err != nil {
-		l.WithError(err).Fatal("failed to connect to clickhouse")
-	}
-
-	redisHost := envOrDefault("REDIS_HOST", "redis-ha-s-hl.redis")
-	redisPort, _ := strconv.Atoi(envOrDefault("REDIS_PORT", "26379"))
-	redisDB, _ := strconv.Atoi(envOrDefault("REDIS_DB", "0"))
-	redisClient, err := connectorRedis.NewClient(ctx, connectorRedis.Config{
-		Host:         redisHost,
-		Port:         uint32(redisPort),
-		Password:     os.Getenv("REDIS_PASSWORD"),
-		DB:           redisDB,
-		SentinelMode: os.Getenv("REDIS_SENTINEL_MODE") == "true",
-		MasterName:   envOrDefault("REDIS_MASTER_NAME", "mymaster"),
+	healthSrv := startWorkerHealthServer(ctx, rootLogger, func(checkCtx context.Context) error {
+		return redisClient.Ping(checkCtx).Err()
 	})
-	if err != nil {
-		l.WithError(err).Fatal("failed to connect to redis")
-	}
+	defer healthSrv.SetReady(false)
 
 	eventService, err := event.NewService(redisClient, "report_generator")
 	if err != nil {
@@ -80,17 +54,19 @@ func runReport(cmd *cobra.Command, args []string) {
 	repo := report.NewRepository(db)
 	reportService := report.NewService(repo)
 
-	concurrency, _ := strconv.Atoi(envOrDefault("REPORT_CONCURRENCY", "4"))
+	concurrency := envIntOrDefault("REPORT_CONCURRENCY", 4)
 	if concurrency <= 0 {
 		concurrency = 4
 	}
 	wp := workerpool.New(concurrency)
 
+	healthSrv.SetReady(true)
 	l.WithField("concurrency", concurrency).Info("Monitoring report generator started")
 
+loop:
 	for {
 		if ctx.Err() != nil {
-			break
+			break loop
 		}
 
 		messages, err := eventService.Subscribe(ctx, "ReportGenerateTask")
@@ -98,7 +74,7 @@ func runReport(cmd *cobra.Command, args []string) {
 			l.WithError(err).Error("failed to subscribe to ReportGenerateTask, retrying in 2 seconds...")
 			select {
 			case <-ctx.Done():
-				break
+				break loop
 			case <-time.After(2 * time.Second):
 				continue
 			}
@@ -185,7 +161,7 @@ func runReport(cmd *cobra.Command, args []string) {
 		l.Warn("report generator subscriber channel closed, re-subscribing in 2 seconds...")
 		select {
 		case <-ctx.Done():
-			break
+			break loop
 		case <-time.After(2 * time.Second):
 		}
 	}

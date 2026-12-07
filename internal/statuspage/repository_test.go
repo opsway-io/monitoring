@@ -54,19 +54,15 @@ func TestRepositoryIntegration(t *testing.T) {
 	require.NoError(t, err)
 
 	// Migrate schema
-	err = db.AutoMigrate(&entities.Team{}, &entities.Monitor{}, &entities.StatusPage{}, &entities.StatusPageGroup{}, &entities.StatusPageSubscriber{})
+	err = db.AutoMigrate(&entities.Monitor{}, &entities.StatusPage{}, &entities.StatusPageGroup{}, &entities.StatusPageSubscriber{})
 	require.NoError(t, err)
 
 	// 3. Test Repository
 	repo := statuspage.NewRepository(db)
-
-	tm := &entities.Team{
-		Name: "test-team",
-	}
-	require.NoError(t, db.Create(tm).Error)
+	const teamID uint = 1
 
 	sp := &entities.StatusPage{
-		TeamID: tm.ID,
+		TeamID: teamID,
 		Name:   "Acme Status",
 		Domain: "status.acme.com",
 	}
@@ -77,7 +73,7 @@ func TestRepositoryIntegration(t *testing.T) {
 	assert.NotZero(t, sp.ID)
 
 	// Get by ID
-	fetched, err := repo.GetByIDAndTeamID(ctx, sp.ID, tm.ID)
+	fetched, err := repo.GetByIDAndTeamID(ctx, sp.ID, teamID)
 	assert.NoError(t, err)
 	assert.Equal(t, sp.Name, fetched.Name)
 	assert.Equal(t, sp.Domain, fetched.Domain)
@@ -87,7 +83,7 @@ func TestRepositoryIntegration(t *testing.T) {
 	err = repo.Update(ctx, sp)
 	assert.NoError(t, err)
 
-	fetchedUpdate, err := repo.GetByIDAndTeamID(ctx, sp.ID, tm.ID)
+	fetchedUpdate, err := repo.GetByIDAndTeamID(ctx, sp.ID, teamID)
 	assert.NoError(t, err)
 	assert.Equal(t, "Acme Global Status", fetchedUpdate.Name)
 
@@ -110,9 +106,9 @@ func TestRepositoryIntegration(t *testing.T) {
 	assert.Equal(t, "test@example.com", subs[0].Email)
 
 	// Delete
-	err = repo.Delete(ctx, sp.ID, tm.ID)
+	err = repo.Delete(ctx, sp.ID, teamID)
 	assert.NoError(t, err)
 
-	_, err = repo.GetByIDAndTeamID(ctx, sp.ID, tm.ID)
+	_, err = repo.GetByIDAndTeamID(ctx, sp.ID, teamID)
 	assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
 }

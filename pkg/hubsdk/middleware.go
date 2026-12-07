@@ -64,11 +64,18 @@ func (c *Client) AuthMiddleware() echo.MiddlewareFunc {
 				if err != nil || validated == nil || !validated.Valid {
 					return echo.ErrUnauthorized
 				}
+				role := "MEMBER"
+				for _, s := range validated.Scopes {
+					if s == "all" || s == "admin" {
+						role = "ADMIN"
+						break
+					}
+				}
 				ctx.Set(identityContextKey, &Identity{
 					AuthMethod:   "api_key",
 					TeamID:       validated.TeamID,
 					TenantID:     validated.Tenant,
-					Role:         "ADMIN",
+					Role:         role,
 					Scopes:       validated.Scopes,
 					Entitlements: validated.Entitlements,
 				})
@@ -105,9 +112,12 @@ func RequireProduct(product string) echo.MiddlewareFunc {
 			if !ok {
 				return echo.ErrUnauthorized
 			}
-			if paramTeam := strings.TrimSpace(ctx.Param("teamId")); paramTeam != "" && id.AuthMethod != "internal" {
+			if paramTeam := strings.TrimSpace(ctx.Param("teamId")); paramTeam != "" {
 				parsed, err := strconv.ParseUint(paramTeam, 10, 64)
-				if err != nil || uint(parsed) != id.TeamID {
+				if err != nil {
+					return echo.ErrBadRequest
+				}
+				if id.TeamID != 0 && uint(parsed) != id.TeamID {
 					return echo.ErrForbidden
 				}
 			}
@@ -134,6 +144,22 @@ func roleRank(role string) int {
 		return 1
 	default:
 		return 0
+	}
+}
+
+// RequireScope ensures API-key callers hold the required scope (JWT/internal pass through).
+func RequireScope(scope string) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(ctx echo.Context) error {
+			id, ok := GetIdentity(ctx)
+			if !ok {
+				return echo.ErrUnauthorized
+			}
+			if !id.HasScope(scope) {
+				return echo.ErrForbidden
+			}
+			return next(ctx)
+		}
 	}
 }
 

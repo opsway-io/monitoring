@@ -8,9 +8,7 @@ import (
 	"github.com/opsway-io/monitoring/internal/check"
 	"github.com/opsway-io/monitoring/internal/entities"
 	"github.com/opsway-io/monitoring/internal/monitor"
-	"github.com/opsway-io/monitoring/internal/notification/email"
-	"github.com/opsway-io/monitoring/internal/notification/email/templates"
-	"github.com/opsway-io/monitoring/internal/team"
+	"github.com/opsway-io/monitoring/pkg/hubsdk"
 	"github.com/sirupsen/logrus"
 )
 
@@ -22,8 +20,7 @@ type worker struct {
 	logger         *logrus.Entry
 	monitorService monitor.Service
 	checkService   check.Service
-	teamService    team.Service
-	emailSender    email.Sender
+	hubSDK         *hubsdk.Client
 	interval       time.Duration
 	applicationURL string
 }
@@ -32,8 +29,7 @@ func NewWorker(
 	logger *logrus.Entry,
 	monitorService monitor.Service,
 	checkService check.Service,
-	teamService team.Service,
-	emailSender email.Sender,
+	hubSDK *hubsdk.Client,
 	interval time.Duration,
 	applicationURL string,
 ) Worker {
@@ -41,8 +37,7 @@ func NewWorker(
 		logger:         logger.WithField("component", "expiry_worker"),
 		monitorService: monitorService,
 		checkService:   checkService,
-		teamService:    teamService,
-		emailSender:    emailSender,
+		hubSDK:         hubSDK,
 		interval:       interval,
 		applicationURL: applicationURL,
 	}
@@ -95,16 +90,13 @@ func (w *worker) checkSSLExpiry(ctx context.Context, m *entities.Monitor) {
 	daysRemaining := int(latestCheck.TLS.NotAfter.Sub(time.Now()).Hours() / 24)
 
 	if daysRemaining <= int(thresholdDays) && daysRemaining >= 0 {
-		// Needs notification
 		if m.Settings.SslExpiryNotifiedAt == nil || time.Since(*m.Settings.SslExpiryNotifiedAt) > 24*time.Hour {
 			w.notifySSLExpiry(ctx, m, daysRemaining, latestCheck.TLS.NotAfter)
 
 			now := time.Now()
 			m.Settings.SslExpiryNotifiedAt = &now
 
-			// Update the monitor settings using monitorService
-			err := w.monitorService.Update(ctx, m.TeamID, m.ID, m)
-			if err != nil {
+			if err := w.monitorService.Update(ctx, m.TeamID, m.ID, m); err != nil {
 				w.logger.WithError(err).Error("failed to update ssl expiry notified at")
 			}
 		}
@@ -112,29 +104,35 @@ func (w *worker) checkSSLExpiry(ctx context.Context, m *entities.Monitor) {
 }
 
 func (w *worker) notifySSLExpiry(ctx context.Context, m *entities.Monitor, daysRemaining int, expirationDate time.Time) {
-	offset := 0
-	limit := 100
-	query := ""
-	users, err := w.teamService.GetUsersByID(ctx, m.TeamID, &offset, &limit, &query, nil)
-	if err != nil {
-		w.logger.WithError(err).Error("failed to get team users")
+	if w.hubSDK == nil {
 		return
 	}
 
-	dashboardURL := fmt.Sprintf("%s/dashboard/monitors/%d", w.applicationURL, m.ID)
+	monitorURL := ""
+	if len(m.Steps) > 0 {
+		monitorURL = m.Steps[0].URL
+	}
+	dashboardURL := fmt.Sprintf("%s/monitors/%d", w.applicationURL, m.ID)
 
-	for _, u := range *users {
-		tpl := &templates.SSLExpiryTemplate{
-			MonitorName:    m.Name,
-			MonitorURL:     m.Steps[0].URL,
-			DashboardURL:   dashboardURL,
-			DaysRemaining:  daysRemaining,
-			ExpirationDate: expirationDate.Format(time.RFC1123),
-		}
-
-		err = w.emailSender.Send(ctx, "", u.Email, tpl)
-		if err != nil {
-			w.logger.WithError(err).Error("failed to send ssl expiry alert email")
-		}
+	err := w.hubSDK.DispatchNotification(ctx, hubsdk.NotificationEnvelope{
+		TeamID:              m.TeamID,
+		Tenant:              fmt.Sprintf("team_%d", m.TeamID),
+		Product:             "monitoring",
+		EventType:           "monitoring.ssl_expiry",
+		Severity:            "warning",
+		Title:               fmt.Sprintf("SSL Certificate Expiring in %d days: %s", daysRemaining, m.Name),
+		Body:                fmt.Sprintf("The TLS certificate for %s (%s) expires on %s (%d days remaining).", m.Name, monitorURL, expirationDate.Format(time.RFC1123), daysRemaining),
+		URL:                 dashboardURL,
+		UseTeamIntegrations: true,
+		Metadata: map[string]interface{}{
+			"monitorId":      m.ID,
+			"monitorName":    m.Name,
+			"monitorUrl":     monitorURL,
+			"daysRemaining":  daysRemaining,
+			"expirationDate": expirationDate.Format(time.RFC3339),
+		},
+	})
+	if err != nil {
+		w.logger.WithError(err).Error("failed to dispatch ssl expiry notification via Hub")
 	}
 }

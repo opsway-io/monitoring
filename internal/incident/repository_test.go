@@ -55,19 +55,15 @@ func TestRepositoryIntegration(t *testing.T) {
 	require.NoError(t, err)
 
 	// Migrate schema
-	err = db.AutoMigrate(&entities.Team{}, &entities.Monitor{}, &entities.Incident{}, &entities.MonitorAssertion{})
+	err = db.AutoMigrate(&entities.Monitor{}, &entities.Incident{}, &entities.MonitorAssertion{})
 	require.NoError(t, err)
 
 	// 3. Test Repository
 	repo := incident.NewRepository(db)
-
-	tm := &entities.Team{
-		Name: "test-team",
-	}
-	require.NoError(t, db.Create(tm).Error)
+	const teamID uint = 1
 
 	inc := &entities.Incident{
-		TeamID:      tm.ID,
+		TeamID:      teamID,
 		Description: pointer.String("API is down"),
 		Resolved:    false,
 	}

@@ -4,6 +4,7 @@ package mocks
 
 import (
 	context "context"
+	time "time"
 
 	entities "github.com/opsway-io/monitoring/internal/entities"
 
@@ -157,6 +158,46 @@ func (_m *Repository) UpdatePolicy(ctx context.Context, policy *entities.Escalat
 	}
 
 	return r0
+}
+
+func (_m *Repository) UpdateRotation(ctx context.Context, teamID uint, rotation *entities.OnCallRotation) error {
+	return _m.Called(ctx, teamID, rotation).Error(0)
+}
+
+// CreateEscalationJob provides a mock function with given fields: ctx, job
+func (_m *Repository) CreateEscalationJob(ctx context.Context, job *entities.EscalationJob) error {
+	ret := _m.Called(ctx, job)
+	return ret.Error(0)
+}
+
+func (_m *Repository) GetPendingEscalationJobs(ctx context.Context, before time.Time) ([]entities.EscalationJob, error) {
+	ret := _m.Called(ctx, before)
+	var r0 []entities.EscalationJob
+	if ret.Get(0) != nil {
+		r0 = ret.Get(0).([]entities.EscalationJob)
+	}
+	return r0, ret.Error(1)
+}
+
+func (_m *Repository) MarkEscalationJobProcessed(ctx context.Context, id uint) error {
+	return _m.Called(ctx, id).Error(0)
+}
+
+func (_m *Repository) CreateNotificationJob(ctx context.Context, job *entities.NotificationJob) error {
+	return _m.Called(ctx, job).Error(0)
+}
+
+func (_m *Repository) GetPendingNotificationJobs(ctx context.Context, before time.Time) ([]entities.NotificationJob, error) {
+	ret := _m.Called(ctx, before)
+	var r0 []entities.NotificationJob
+	if ret.Get(0) != nil {
+		r0 = ret.Get(0).([]entities.NotificationJob)
+	}
+	return r0, ret.Error(1)
+}
+
+func (_m *Repository) MarkNotificationJobProcessed(ctx context.Context, id uint) error {
+	return _m.Called(ctx, id).Error(0)
 }
 
 // NewRepository creates a new instance of Repository. It also registers a testing interface on the mock and a cleanup function to assert the mocks expectations.

@@ -9,10 +9,13 @@ import (
 	"github.com/opsway-io/monitoring/internal/entities"
 	"github.com/opsway-io/monitoring/internal/event"
 	"github.com/opsway-io/monitoring/internal/event/events"
-	"github.com/opsway-io/monitoring/internal/llm"
 	"github.com/opsway-io/monitoring/internal/monitor"
 	"github.com/sirupsen/logrus"
 )
+
+type RCAGenerator interface {
+	GenerateRCA(ctx context.Context, prompt string) (string, error)
+}
 
 type RCAWorker interface {
 	Start(ctx context.Context) error
@@ -28,7 +31,7 @@ type rcaWorker struct {
 	checkService    check.Service
 	getHeartbeat    GetHeartbeatFunc
 	autoInvestigate AutoInvestigateFunc
-	llmClient       llm.Client
+	llmClient       RCAGenerator
 	logger          *logrus.Entry
 }
 
@@ -38,7 +41,7 @@ func NewRCAWorker(
 	monitorService monitor.Service,
 	checkService check.Service,
 	getHeartbeat GetHeartbeatFunc,
-	llmClient llm.Client,
+	llmClient RCAGenerator,
 	logger *logrus.Entry,
 	autoInvestigate ...AutoInvestigateFunc,
 ) RCAWorker {
@@ -151,6 +154,10 @@ func (w *rcaWorker) processMessage(ctx context.Context, payload []byte) {
 				prompt += "Last Ping: Never\n"
 			}
 		}
+	}
+
+	if w.llmClient == nil {
+		return
 	}
 
 	prompt += "Provide a brief Root Cause Analysis."
