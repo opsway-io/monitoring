@@ -296,20 +296,26 @@ func (s *Server) handlePutTenantSettings(c echo.Context) error {
 
 func (s *Server) handleListMonitors(c echo.Context) error {
 	id, _ := hubsdk.GetIdentity(c)
-	var rows []map[string]interface{}
+	rows := []map[string]interface{}{}
 	if s.db != nil {
 		_ = s.db.WithContext(c.Request().Context()).Table("monitors").Where("team_id = ?", id.TeamID).Order("id desc").Limit(100).Find(&rows).Error
 	}
-	return c.JSON(http.StatusOK, map[string]interface{}{"monitors": rows})
+	if rows == nil {
+		rows = []map[string]interface{}{}
+	}
+	return c.JSON(http.StatusOK, map[string]interface{}{"monitors": rows, "totalCount": len(rows)})
 }
 
 func (s *Server) handleListIncidents(c echo.Context) error {
 	id, _ := hubsdk.GetIdentity(c)
-	var rows []map[string]interface{}
+	rows := []map[string]interface{}{}
 	if s.db != nil {
 		_ = s.db.WithContext(c.Request().Context()).Table("incidents").Where("team_id = ?", id.TeamID).Order("id desc").Limit(100).Find(&rows).Error
 	}
-	return c.JSON(http.StatusOK, map[string]interface{}{"incidents": rows})
+	if rows == nil {
+		rows = []map[string]interface{}{}
+	}
+	return c.JSON(http.StatusOK, map[string]interface{}{"incidents": rows, "totalCount": len(rows)})
 }
 
 func (s *Server) handleMCP(c echo.Context) error {
