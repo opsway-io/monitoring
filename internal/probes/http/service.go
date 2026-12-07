@@ -36,6 +36,32 @@ type ServiceImpl struct {
 }
 
 func NewService(config Config) Service {
+	if config.UserAgent == "" {
+		config.UserAgent = "opsway 1.0.0"
+	}
+	if config.DNSTimeout <= 0 {
+		config.DNSTimeout = 5 * time.Second
+	}
+	if config.DNSAddress == "" {
+		config.DNSAddress = "8.8.8.8"
+	} else if host, portStr, err := net.SplitHostPort(config.DNSAddress); err == nil {
+		config.DNSAddress = host
+		if config.DNSPort == 0 {
+			var p int
+			if _, scanErr := fmt.Sscanf(portStr, "%d", &p); scanErr == nil && p > 0 {
+				config.DNSPort = p
+			}
+		}
+	}
+	if config.DNSPort <= 0 {
+		config.DNSPort = 53
+	}
+	if config.DNSProtocol == "" {
+		config.DNSProtocol = "udp"
+	}
+	if config.MaxBodyBytesReadSize <= 0 {
+		config.MaxBodyBytesReadSize = 1048576
+	}
 	return &ServiceImpl{
 		config: config,
 	}

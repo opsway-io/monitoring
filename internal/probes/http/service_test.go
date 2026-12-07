@@ -128,3 +128,22 @@ func TestTLSProbeService(t *testing.T) {
 	})
 }
 
+func TestHTTPProbeServiceAppliesZeroConfigDefaults(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "opsway 1.0.0", r.Header.Get("User-Agent"))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("DEFAULT_OK"))
+	}))
+	defer server.Close()
+
+	// Passing only DNSAddress with host:port (like PROBER_DNS_ADDRESS=1.1.1.1:53)
+	// must safely default DNSProtocol, DNSPort, DNSTimeout, UserAgent, and MaxBodyBytesReadSize.
+	svc := probeHttp.NewService(probeHttp.Config{
+		DNSAddress: "1.1.1.1:53",
+	})
+	res, err := svc.Probe(context.Background(), "GET", server.URL, nil, nil, 2*time.Second)
+	require.NoError(t, err)
+	assert.Equal(t, 200, res.Response.StatusCode)
+	assert.Equal(t, []byte("DEFAULT_OK"), res.Response.Body)
+}
+

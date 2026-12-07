@@ -144,7 +144,12 @@ func runProber(cmd *cobra.Command, args []string) {
 	incidentService := incident.NewService(incidentRepository, eventService)
 
 	httpProber := http.NewService(http.Config{
-		DNSAddress: envOrDefault("PROBER_DNS_ADDRESS", "1.1.1.1:53"),
+		UserAgent:            envOrDefault("PROBER_USER_AGENT", "opsway 1.0.0"),
+		DNSTimeout:           5 * time.Second,
+		DNSAddress:           envOrDefault("PROBER_DNS_ADDRESS", "1.1.1.1"),
+		DNSPort:              envIntOrDefault("PROBER_DNS_PORT", 53),
+		DNSProtocol:          envOrDefault("PROBER_DNS_PROTOCOL", "udp"),
+		MaxBodyBytesReadSize: 1048576,
 	})
 	tcpProber := tcp.NewService()
 	icmpProber := icmp.NewService()
