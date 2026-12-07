@@ -24,6 +24,7 @@ jobs:
         run: |
           go build ./...
           go test -short -count=1 ./...
+          go clean -cache -modcache
 
       - name: Set up Docker Buildx
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
