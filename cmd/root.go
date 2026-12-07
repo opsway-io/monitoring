@@ -112,7 +112,7 @@ func autoMigrateAll(db *gorm.DB) error {
 	)
 }
 
-func connectClickHouse(ctx context.Context, l *logrus.Entry, required bool) *gorm.DB {
+func connectClickHouse(ctx context.Context, l *logrus.Entry, required bool, migrate ...bool) *gorm.DB {
 	chDSN := os.Getenv("CLICKHOUSE_DSN")
 	if chDSN == "" {
 		if required {
@@ -128,8 +128,10 @@ func connectClickHouse(ctx context.Context, l *logrus.Entry, required bool) *gor
 		l.WithError(err).Warn("clickhouse unavailable; running without telemetry queries")
 		return nil
 	}
-	if err := ch.AutoMigrate(&check.Check{}); err != nil {
-		l.WithError(err).Warn("clickhouse checks AutoMigrate warning")
+	if len(migrate) > 0 && migrate[0] {
+		if err := ch.AutoMigrate(&check.Check{}); err != nil {
+			l.WithError(err).Warn("clickhouse checks AutoMigrate warning")
+		}
 	}
 	return ch
 }
@@ -174,7 +176,7 @@ func runAPI(cmd *cobra.Command, args []string) {
 	logger := logrus.New().WithField("service", "opsway-monitoring-api")
 
 	db := connectPostgres(ctx, logger, true)
-	chDB := connectClickHouse(ctx, logger, false)
+	chDB := connectClickHouse(ctx, logger, false, true)
 	rdb := connectRedis(ctx, logger, false)
 	hubSDK := newHubSDK(logger)
 

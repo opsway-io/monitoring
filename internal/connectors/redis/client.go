@@ -3,6 +3,7 @@ package redis
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/pkg/errors"
 	"github.com/redis/go-redis/v9"
@@ -23,17 +24,24 @@ func NewClient(ctx context.Context, conf Config) (*redis.Client, error) {
 
 	if conf.SentinelMode {
 		cli = redis.NewFailoverClient(&redis.FailoverOptions{
-			MasterName:    conf.MasterName,
-			SentinelAddrs: []string{fmt.Sprintf("%s:%d", conf.Host, conf.Port)},
-			MaxRetries:    -1, // Keep retrying...,
-			Password:      conf.Password,
-			DB:            conf.DB,
+			MasterName:      conf.MasterName,
+			SentinelAddrs:   []string{fmt.Sprintf("%s:%d", conf.Host, conf.Port)},
+			MaxRetries:      5,
+			MinRetryBackoff: 100 * time.Millisecond,
+			MaxRetryBackoff: 2 * time.Second,
+			PoolSize:        64,
+			Password:        conf.Password,
+			DB:              conf.DB,
 		})
 	} else {
 		cli = redis.NewClient(&redis.Options{
-			Addr:     fmt.Sprintf("%s:%d", conf.Host, conf.Port),
-			Password: conf.Password,
-			DB:       conf.DB,
+			Addr:            fmt.Sprintf("%s:%d", conf.Host, conf.Port),
+			MaxRetries:      5,
+			MinRetryBackoff: 100 * time.Millisecond,
+			MaxRetryBackoff: 2 * time.Second,
+			PoolSize:        64,
+			Password:        conf.Password,
+			DB:              conf.DB,
 		})
 	}
 
