@@ -1,7 +1,7 @@
 ############################
 # STEP 1 build base
 ############################
-FROM golang:1.26-alpine3.21 AS build-base
+FROM golang:1.26-alpine AS build-base
 ENV GOTOOLCHAIN=auto
 WORKDIR /build
 COPY ["go.mod", "go.sum", "./"]
