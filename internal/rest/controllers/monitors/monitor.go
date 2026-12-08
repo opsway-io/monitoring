@@ -467,7 +467,6 @@ func (h *Handlers) PostMonitor(c hs.AuthenticatedContext) error {
 	req, err := helpers.Bind[PostMonitorRequest](c)
 	if err != nil {
 		c.Log.WithError(err).Debug("failed to bind PostMonitorRequest")
-		fmt.Println("BIND ERROR POST MONITOR:", err)
 		return echo.ErrBadRequest
 	}
 

@@ -1,8 +1,12 @@
 package maintenance
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/opsway-io/monitoring/internal/entities"
@@ -195,47 +199,82 @@ func (w *worker) notifySubscribers(ctx context.Context, m *entities.Maintenance,
 			continue
 		}
 
-		// 3. Dispatch email to each subscriber
+		// 3. Dispatch notification to each verified subscriber across EMAIL / WEBHOOK / SLACK
 		statusPageURL := fmt.Sprintf("%s/%s", w.statusPageBaseURL, sp.Domain)
+		httpClient := &http.Client{Timeout: 8 * time.Second}
 		for _, sub := range subs {
-			unsubscribeURL := fmt.Sprintf("%s/%s/subscribe/%s", w.statusPageBaseURL, sp.Domain, sub.Token)
-
-			var template templates.Template
-			switch notificationType {
-			case "reminder":
-				template = &templates.MaintenanceReminderTemplate{
-					StatusPageName:   sp.Name,
-					MaintenanceTitle: m.Title,
-					StatusPageURL:    statusPageURL,
-					UnsubscribeURL:   unsubscribeURL,
-				}
-			case "concluded":
-				template = &templates.MaintenanceConcludedTemplate{
-					StatusPageName:   sp.Name,
-					MaintenanceTitle: m.Title,
-					StatusPageURL:    statusPageURL,
-					UnsubscribeURL:   unsubscribeURL,
-				}
-			default:
-				template = &templates.MaintenanceAlertTemplate{
-					StatusPageName:   sp.Name,
-					MaintenanceTitle: m.Title,
-					StatusPageURL:    statusPageURL,
-					UnsubscribeURL:   unsubscribeURL,
-				}
+			unsubscribeURL := fmt.Sprintf("%s/%s/subscribe/unsubscribe/%s", w.statusPageBaseURL, sp.Domain, sub.Token)
+			channel := strings.ToUpper(strings.TrimSpace(sub.Channel))
+			if channel == "" {
+				channel = "EMAIL"
 			}
 
-			err := w.emailSender.Send(ctx, "", sub.Email, template)
-			if err != nil {
-				w.logger.WithError(err).Error("failed to dispatch maintenance email")
+			switch channel {
+			case "WEBHOOK":
+				if dest := strings.TrimSpace(sub.Destination); dest != "" {
+					payload, _ := json.Marshal(map[string]interface{}{
+						"event":          "maintenance." + notificationType,
+						"statusPageName": sp.Name,
+						"title":          m.Title,
+						"statusPageUrl":  statusPageURL,
+						"unsubscribeUrl": unsubscribeURL,
+					})
+					if req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, dest, bytes.NewReader(payload)); reqErr == nil {
+						req.Header.Set("Content-Type", "application/json")
+						if resp, err := httpClient.Do(req); err == nil {
+							resp.Body.Close()
+						}
+					}
+				}
+			case "SLACK":
+				if dest := strings.TrimSpace(sub.Destination); dest != "" {
+					text := fmt.Sprintf("[%s] Maintenance %s: %s\n%s", sp.Name, notificationType, m.Title, statusPageURL)
+					payload, _ := json.Marshal(map[string]string{"text": text})
+					if req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, dest, bytes.NewReader(payload)); reqErr == nil {
+						req.Header.Set("Content-Type", "application/json")
+						if resp, err := httpClient.Do(req); err == nil {
+							resp.Body.Close()
+						}
+					}
+				}
+			default:
+				var template templates.Template
+				switch notificationType {
+				case "reminder":
+					template = &templates.MaintenanceReminderTemplate{
+						StatusPageName:   sp.Name,
+						MaintenanceTitle: m.Title,
+						StatusPageURL:    statusPageURL,
+						UnsubscribeURL:   unsubscribeURL,
+					}
+				case "concluded":
+					template = &templates.MaintenanceConcludedTemplate{
+						StatusPageName:   sp.Name,
+						MaintenanceTitle: m.Title,
+						StatusPageURL:    statusPageURL,
+						UnsubscribeURL:   unsubscribeURL,
+					}
+				default:
+					template = &templates.MaintenanceAlertTemplate{
+						StatusPageName:   sp.Name,
+						MaintenanceTitle: m.Title,
+						StatusPageURL:    statusPageURL,
+						UnsubscribeURL:   unsubscribeURL,
+					}
+				}
+
+				if err := w.emailSender.Send(ctx, "", sub.Email, template); err != nil {
+					w.logger.WithError(err).Error("failed to dispatch maintenance email")
+				}
 			}
 
 			w.logger.WithFields(logrus.Fields{
+				"channel":        channel,
 				"email":          sub.Email,
 				"status_page_id": sp.ID,
 				"maintenance":    m.Title,
 				"type":           notificationType,
-			}).Info("Dispatched maintenance email to subscriber")
+			}).Info("Dispatched maintenance notification to subscriber")
 		}
 	}
 }

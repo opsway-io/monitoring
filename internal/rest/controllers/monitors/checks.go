@@ -310,13 +310,13 @@ func (h *Handlers) GetFailedMonitorChecks(c hs.AuthenticatedContext) error {
 		return echo.ErrNotFound
 	}
 
-	// map monitorassertion to filter
+	filterExpr := fmt.Sprintf("%s %s %s", monitorAssertion.Source, monitorAssertion.Operator, monitorAssertion.Target)
 
 	result, err := h.CheckService.GetMonitorIDAndAssertions(
 		ctx,
 		req.TeamID,
 		monitorAssertion.MonitorID,
-		[]string{"status_code == 200"},
+		[]string{filterExpr},
 	)
 	if err != nil {
 		if errors.Is(err, check.ErrNotFound) {

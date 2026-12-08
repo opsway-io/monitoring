@@ -102,6 +102,14 @@ func (h *Handlers) PostHeartbeat(c handlers.AuthenticatedContext) error {
 		return echo.ErrBadRequest
 	}
 
+	ctx := c.Request().Context()
+	limits := helpers.GetMonitoringLimits(ctx, h.HubSDK, nil, req.TeamID)
+	if limits.MaxHeartbeats > 0 {
+		if existing, listErr := h.HeartbeatService.GetAllByTeamID(ctx, req.TeamID); listErr == nil && len(existing) >= limits.MaxHeartbeats {
+			return echo.NewHTTPError(http.StatusForbidden, "Heartbeat limit reached for your current plan. Upgrade in Opsway Hub to add more heartbeats.")
+		}
+	}
+
 	hb := &entities.Heartbeat{
 		TeamID:   req.TeamID,
 		Name:     req.Name,
@@ -110,7 +118,7 @@ func (h *Handlers) PostHeartbeat(c handlers.AuthenticatedContext) error {
 		Grace:    time.Duration(req.Grace) * time.Minute,
 	}
 
-	err = h.HeartbeatService.Create(c.Request().Context(), hb)
+	err = h.HeartbeatService.Create(ctx, hb)
 	if err != nil {
 		c.Log.WithError(err).Error("failed to create heartbeat")
 		return echo.ErrInternalServerError

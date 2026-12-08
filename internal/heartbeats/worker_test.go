@@ -25,7 +25,7 @@ func TestFormatHeartbeatFailureDescription(t *testing.T) {
 	assert.Contains(t, desc, "Configured Interval: 1h0m0s")
 	assert.Contains(t, desc, "Grace Period:        15m0s")
 	assert.Contains(t, desc, "Allowed Window:      1h15m0s")
-	assert.Contains(t, desc, "curl -fsS -m 10 --retry 3 https://api.opsway.eu/v1/heartbeats/42/ping")
+	assert.Contains(t, desc, "curl -fsS -m 10 --retry 3 https://monitoring.opsway.eu/v1/teams/1/heartbeats/42/ping")
 	assert.Contains(t, desc, "Investigation Checklist")
 	assert.Contains(t, desc, "Last Successful Ping:")
 }
@@ -44,5 +44,5 @@ func TestFormatHeartbeatFailureDescription_NoPing(t *testing.T) {
 	assert.NotEmpty(t, desc)
 	assert.Contains(t, desc, `Heartbeat "Analytics Exporter" (ID: 99) missed its expected check-in window.`)
 	assert.Contains(t, desc, "Last Successful Ping: None (no check-in received since creation)")
-	assert.Contains(t, desc, "https://api.opsway.eu/v1/heartbeats/99/ping")
+	assert.Contains(t, desc, "https://monitoring.opsway.eu/v1/teams/2/heartbeats/99/ping")
 }

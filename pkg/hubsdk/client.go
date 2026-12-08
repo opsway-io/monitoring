@@ -233,3 +233,45 @@ func (c *Client) GetTeamMembers(ctx context.Context, teamID uint) ([]TeamMember,
 	}
 	return parsed.Members, nil
 }
+
+type TeamIntegrations struct {
+	TeamID                   uint   `json:"teamId"`
+	TeamName                 string `json:"teamName"`
+	SlackWebhookURL          string `json:"slackWebhookUrl"`
+	DiscordWebhookURL        string `json:"discordWebhookUrl"`
+	MicrosoftTeamsWebhookURL string `json:"microsoftTeamsWebhookUrl"`
+	WebhookURL               string `json:"webhookUrl"`
+	TelegramChatID           string `json:"telegramChatId"`
+	DatadogWebhookURL        string `json:"datadogWebhookUrl"`
+	NewRelicWebhookURL       string `json:"newRelicWebhookUrl"`
+	GitHubOwner              string `json:"githubOwner"`
+	GitHubRepo               string `json:"githubRepo"`
+	GitHubToken              string `json:"githubToken"`
+	JiraBaseURL              string `json:"jiraBaseUrl"`
+	JiraEmail                string `json:"jiraEmail"`
+	JiraAPIToken             string `json:"jiraApiToken"`
+	JiraProjectKey           string `json:"jiraProjectKey"`
+}
+
+func (c *Client) GetTeamIntegrations(ctx context.Context, teamID uint) (*TeamIntegrations, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/v1/internal/teams/%d/integrations", c.hubURL, teamID), nil)
+	if err != nil {
+		return nil, err
+	}
+	if c.internalKey != "" {
+		req.Header.Set("Authorization", "Bearer "+c.internalKey)
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("hubsdk: team integrations returned %d", resp.StatusCode)
+	}
+	var parsed TeamIntegrations
+	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+		return nil, err
+	}
+	return &parsed, nil
+}

@@ -1,0 +1,30 @@
+replicaCount: 1
+
+image:
+  repository: naueramant/opsway-monitoring
+  tag: latest
+  pullPolicy: IfNotPresent
+
+relay:
+  enabled: true
+  image: teisn/opsway-relay:latest
+  hubUrl: "https://api.opsway.eu"
+  relayToken: "" # opsway_dp_... token provisioned in Hub -> Settings -> Data Planes
+
+database:
+  postgresDsn: ""
+  clickhouseDsn: ""
+
+redis:
+  host: "redis"
+  port: "6379"
+
+prober:
+  enabled: true
+  location: "byoc-cluster"
+  name: "BYOC Cluster Prober"
+  countryCode: "eu"
+  concurrency: 10
+
+service:
+  port: 8080

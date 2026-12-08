@@ -1,9 +1,11 @@
 package alerting
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -13,6 +15,8 @@ import (
 	"github.com/opsway-io/monitoring/internal/event/events"
 	"github.com/opsway-io/monitoring/internal/incident"
 	"github.com/opsway-io/monitoring/internal/monitor"
+	"github.com/opsway-io/monitoring/internal/notification/email"
+	"github.com/opsway-io/monitoring/internal/notification/email/templates"
 	"github.com/opsway-io/monitoring/internal/statuspage"
 	"github.com/opsway-io/monitoring/pkg/hubsdk"
 	"github.com/sirupsen/logrus"
@@ -244,29 +248,147 @@ func (w *worker) processIncidentCreated(ctx context.Context, payload []byte) {
 			Channels:    rule.Channels,
 		})
 	}
+
+	w.notifyStatusPageSubscribers(ctx, inc, monitorName, false)
 }
 
 func (w *worker) processIncidentResolved(ctx context.Context, payload []byte) {
 	var ev events.IncidentResolvedEvent
-	if err := json.Unmarshal(payload, &ev); err != nil || ev.Incident == nil || w.hubSDK == nil {
+	if err := json.Unmarshal(payload, &ev); err != nil || ev.Incident == nil {
 		return
 	}
 	inc := ev.Incident
-	_ = w.hubSDK.DispatchNotification(ctx, hubsdk.NotificationEnvelope{
-		TeamID:              inc.TeamID,
-		Tenant:              fmt.Sprintf("team_%d", inc.TeamID),
-		Product:             "monitoring",
-		EventType:           "monitoring.incident_resolved",
-		Severity:            "info",
-		Title:               fmt.Sprintf("Incident Resolved: %s", inc.Title),
-		Body:                fmt.Sprintf("Incident #%d has been marked as resolved.", inc.ID),
-		URL:                 w.incidentDashboardURL(inc.ID),
-		UseTeamIntegrations: true,
-		Metadata: map[string]interface{}{
-			"incidentId": inc.ID,
-			"monitorId":  inc.MonitorID,
-		},
-	})
+	if w.hubSDK != nil {
+		_ = w.hubSDK.DispatchNotification(ctx, hubsdk.NotificationEnvelope{
+			TeamID:              inc.TeamID,
+			Tenant:              fmt.Sprintf("team_%d", inc.TeamID),
+			Product:             "monitoring",
+			EventType:           "monitoring.incident_resolved",
+			Severity:            "info",
+			Title:               fmt.Sprintf("Incident Resolved: %s", inc.Title),
+			Body:                fmt.Sprintf("Incident #%d has been marked as resolved.", inc.ID),
+			URL:                 w.incidentDashboardURL(inc.ID),
+			UseTeamIntegrations: true,
+			Metadata: map[string]interface{}{
+				"incidentId": inc.ID,
+				"monitorId":  inc.MonitorID,
+			},
+		})
+	}
+	monitorName := ""
+	if inc.MonitorID != nil && w.monitorSvc != nil {
+		if m, err := w.monitorSvc.GetMonitorAndSettingsByTeamIDAndID(ctx, inc.TeamID, *inc.MonitorID); err == nil && m != nil {
+			monitorName = m.Name
+		}
+	}
+	w.notifyStatusPageSubscribers(ctx, inc, monitorName, true)
+}
+
+func (w *worker) notifyStatusPageSubscribers(ctx context.Context, inc *entities.Incident, monitorName string, resolved bool) {
+	if w.statusPageSvc == nil || inc == nil || inc.MonitorID == nil {
+		return
+	}
+	pages, err := w.statusPageSvc.GetByTeamID(ctx, inc.TeamID)
+	if err != nil || len(pages) == 0 {
+		return
+	}
+
+	emailSender := email.NewSenderFromEnv(w.logger.WithField("component", "statuspage_email"))
+	baseURL := strings.TrimRight(w.config.StatusPageBaseURL, "/")
+	if baseURL == "" {
+		baseURL = "https://status.opsway.eu"
+	}
+	httpClient := &http.Client{Timeout: 8 * time.Second}
+	statusText := "Investigating"
+	eventName := "incident.created"
+	if resolved {
+		statusText = "Resolved"
+		eventName = "incident.resolved"
+	}
+
+	for _, sp := range pages {
+		affected := false
+		for _, m := range sp.Monitors {
+			if m.ID == *inc.MonitorID {
+				affected = true
+				break
+			}
+		}
+		if !affected {
+			for _, g := range sp.Groups {
+				for _, m := range g.Monitors {
+					if m.ID == *inc.MonitorID {
+						affected = true
+						break
+					}
+				}
+				if affected {
+					break
+				}
+			}
+		}
+		if !affected {
+			continue
+		}
+
+		subs, err := w.statusPageSvc.GetVerifiedSubscribers(ctx, sp.ID)
+		if err != nil || len(subs) == 0 {
+			continue
+		}
+		statusPageURL := fmt.Sprintf("%s/%s", baseURL, sp.Domain)
+		for _, sub := range subs {
+			unsubURL := fmt.Sprintf("%s/%s/subscribe/unsubscribe/%s", baseURL, sp.Domain, sub.Token)
+			ch := strings.ToUpper(strings.TrimSpace(sub.Channel))
+			if ch == "" {
+				ch = "EMAIL"
+			}
+			switch ch {
+			case "WEBHOOK":
+				if dest := strings.TrimSpace(sub.Destination); dest != "" {
+					raw, _ := json.Marshal(map[string]interface{}{
+						"event":          eventName,
+						"statusPageName": sp.Name,
+						"incidentId":     inc.ID,
+						"title":          inc.Title,
+						"monitorName":    monitorName,
+						"status":         statusText,
+						"statusPageUrl":  statusPageURL,
+						"unsubscribeUrl": unsubURL,
+					})
+					if req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, dest, bytes.NewReader(raw)); reqErr == nil {
+						req.Header.Set("Content-Type", "application/json")
+						if resp, err := httpClient.Do(req); err == nil {
+							resp.Body.Close()
+						}
+					}
+				}
+			case "SLACK":
+				if dest := strings.TrimSpace(sub.Destination); dest != "" {
+					msg := fmt.Sprintf("[%s] %s (%s): %s\n%s", sp.Name, statusText, monitorName, inc.Title, statusPageURL)
+					raw, _ := json.Marshal(map[string]string{"text": msg})
+					if req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, dest, bytes.NewReader(raw)); reqErr == nil {
+						req.Header.Set("Content-Type", "application/json")
+						if resp, err := httpClient.Do(req); err == nil {
+							resp.Body.Close()
+						}
+					}
+				}
+			default:
+				if strings.TrimSpace(sub.Email) != "" {
+					tpl := &templates.SubscriberIncidentAlertTemplate{
+						StatusPageName: sp.Name,
+						IncidentTitle:  inc.Title,
+						IsResolved:     resolved,
+						StatusPageURL:  statusPageURL,
+						UnsubscribeURL: unsubURL,
+					}
+					if err := emailSender.Send(ctx, "", sub.Email, tpl); err != nil {
+						w.logger.WithError(err).WithField("email", sub.Email).Warn("failed sending status page incident alert")
+					}
+				}
+			}
+		}
+	}
 }
 
 func (w *worker) processPostMortemPublished(ctx context.Context, payload []byte) {

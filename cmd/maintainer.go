@@ -62,7 +62,7 @@ func runMaintainer(cmd *cobra.Command, args []string) {
 
 	appURL := envOrDefault("APPLICATION_URL", "https://monitoring.opsway.eu")
 	statusPageURL := envOrDefault("STATUS_PAGE_BASE_URL", "https://status.opsway.eu")
-	emailSender := email.NewConsoleSender()
+	emailSender := email.NewSenderFromEnv(entry.WithField("component", "email"))
 
 	// 1. Maintenance window state transitions (every 10s)
 	maintWorker := maintenance.NewWorker(entry, maintenanceSvc, monitorSvc, statusPageSvc, emailSender, 10*time.Second, statusPageURL)

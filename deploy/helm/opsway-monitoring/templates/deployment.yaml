@@ -1,0 +1,89 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-monitoring
+  labels:
+    app: opsway-monitoring
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app: opsway-monitoring
+  template:
+    metadata:
+      labels:
+        app: opsway-monitoring
+    spec:
+      containers:
+        - name: monitoring-api
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["api"]
+          ports:
+            - name: http-api
+              containerPort: 8080
+          env:
+            - name: PORT
+              value: "8080"
+            - name: OPSWAY_HUB_URL
+              value: {{ .Values.relay.hubUrl | quote }}
+            - name: POSTGRES_DSN
+              value: {{ .Values.database.postgresDsn | quote }}
+            - name: CLICKHOUSE_DSN
+              value: {{ .Values.database.clickhouseDsn | quote }}
+            - name: REDIS_HOST
+              value: {{ .Values.redis.host | quote }}
+            - name: REDIS_PORT
+              value: {{ .Values.redis.port | quote }}
+        {{- if .Values.relay.enabled }}
+        - name: opsway-relay
+          image: {{ .Values.relay.image | quote }}
+          env:
+            - name: OPSWAY_HUB_URL
+              value: {{ .Values.relay.hubUrl | quote }}
+            - name: OPSWAY_RELAY_TOKEN
+              value: {{ .Values.relay.relayToken | quote }}
+            - name: OPSWAY_UPSTREAM_URL
+              value: "http://127.0.0.1:8080"
+        {{- end }}
+---
+{{- if .Values.prober.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-prober
+  labels:
+    app: opsway-monitoring-prober
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: opsway-monitoring-prober
+  template:
+    metadata:
+      labels:
+        app: opsway-monitoring-prober
+    spec:
+      containers:
+        - name: prober
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["prober"]
+          env:
+            - name: POSTGRES_DSN
+              value: {{ .Values.database.postgresDsn | quote }}
+            - name: CLICKHOUSE_DSN
+              value: {{ .Values.database.clickhouseDsn | quote }}
+            - name: REDIS_HOST
+              value: {{ .Values.redis.host | quote }}
+            - name: REDIS_PORT
+              value: {{ .Values.redis.port | quote }}
+            - name: PROBER_LOCATION
+              value: {{ .Values.prober.location | quote }}
+            - name: PROBER_NAME
+              value: {{ .Values.prober.name | quote }}
+            - name: PROBER_COUNTRY_CODE
+              value: {{ .Values.prober.countryCode | quote }}
+            - name: PROBER_CONCURRENCY
+              value: {{ .Values.prober.concurrency | quote }}
+{{- end }}

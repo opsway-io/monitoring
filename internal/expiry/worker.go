@@ -2,7 +2,12 @@ package expiry
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/opsway-io/monitoring/internal/check"
@@ -72,6 +77,98 @@ func (w *worker) processExpiries(ctx context.Context) {
 	for _, m := range *monitorsList {
 		if m.Settings.TLS.CheckExpiration != nil && *m.Settings.TLS.CheckExpiration {
 			w.checkSSLExpiry(ctx, &m)
+			w.checkDomainExpiry(ctx, &m)
+		}
+	}
+}
+
+func extractRootDomain(rawURL string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return ""
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "" || host == "localhost" || net.ParseIP(host) != nil {
+		return ""
+	}
+	parts := strings.Split(host, ".")
+	if len(parts) < 2 {
+		return ""
+	}
+	return strings.Join(parts[len(parts)-2:], ".")
+}
+
+func lookupRDAPExpiry(ctx context.Context, domain string) (time.Time, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://rdap.org/domain/"+url.PathEscape(domain), nil)
+	if err != nil {
+		return time.Time{}, err
+	}
+	req.Header.Set("Accept", "application/rdap+json, application/json")
+	resp, err := (&http.Client{Timeout: 8 * time.Second}).Do(req)
+	if err != nil {
+		return time.Time{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return time.Time{}, fmt.Errorf("rdap status %d", resp.StatusCode)
+	}
+	var body struct {
+		Events []struct {
+			EventAction string `json:"eventAction"`
+			EventDate   string `json:"eventDate"`
+		} `json:"events"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		return time.Time{}, err
+	}
+	for _, ev := range body.Events {
+		if strings.EqualFold(ev.EventAction, "expiration") && ev.EventDate != "" {
+			if t, err := time.Parse(time.RFC3339, ev.EventDate); err == nil {
+				return t, nil
+			}
+		}
+	}
+	return time.Time{}, fmt.Errorf("no expiration event in RDAP response")
+}
+
+func (w *worker) checkDomainExpiry(ctx context.Context, m *entities.Monitor) {
+	if len(m.Steps) == 0 {
+		return
+	}
+	rootDomain := extractRootDomain(m.Steps[0].URL)
+	if rootDomain == "" {
+		return
+	}
+	thresholdDays := uint(30)
+	if m.Settings.TLS.ExpirationThresholdDays != nil && *m.Settings.TLS.ExpirationThresholdDays > 0 {
+		thresholdDays = *m.Settings.TLS.ExpirationThresholdDays
+	}
+	expDate, err := lookupRDAPExpiry(ctx, rootDomain)
+	if err != nil {
+		w.logger.WithError(err).WithField("domain", rootDomain).Debug("rdap domain expiry lookup skipped")
+		return
+	}
+	daysRemaining := int(time.Until(expDate).Hours() / 24)
+	if daysRemaining <= int(thresholdDays) && daysRemaining >= 0 {
+		if m.Settings.DomainExpiryNotifiedAt == nil || time.Since(*m.Settings.DomainExpiryNotifiedAt) > 24*time.Hour {
+			if w.hubSDK != nil {
+				_ = w.hubSDK.DispatchNotification(ctx, hubsdk.NotificationEnvelope{
+					TeamID:              m.TeamID,
+					Tenant:              fmt.Sprintf("team_%d", m.TeamID),
+					Product:             "monitoring",
+					EventType:           "monitoring.domain_expiry",
+					Severity:            "warning",
+					Title:               fmt.Sprintf("Domain Expiring Soon: %s (%d days)", rootDomain, daysRemaining),
+					Body:                fmt.Sprintf("Domain %s for monitor %s expires on %s (%d days remaining).", rootDomain, m.Name, expDate.Format(time.RFC1123), daysRemaining),
+					URL:                 fmt.Sprintf("%s/monitors/%d", strings.TrimRight(w.applicationURL, "/"), m.ID),
+					UseTeamIntegrations: true,
+				})
+			}
+			now := time.Now()
+			m.Settings.DomainExpiryNotifiedAt = &now
+			if err := w.monitorService.Update(ctx, m.TeamID, m.ID, m); err != nil {
+				w.logger.WithError(err).Error("failed to update domain expiry notified at")
+			}
 		}
 	}
 }

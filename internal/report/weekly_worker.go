@@ -101,6 +101,11 @@ func (w *weeklyWorker) generateAndSendReports(ctx context.Context) {
 }
 
 func (w *weeklyWorker) sendReportForTeam(ctx context.Context, teamID uint, monitors []entities.Monitor, startStr, endStr string, start, end time.Time) {
+	// Respect tenant policy opt-out (monitoring_tenant_settings.weekly_report_enabled)
+	if w.reportRepo != nil && !w.reportRepo.IsWeeklyReportEnabled(ctx, teamID) {
+		return
+	}
+
 	// 1. Gather stats
 	uptimeStats, err := w.checkService.GetByTeamIDMonitorsUptime(ctx, teamID, startStr, endStr)
 	if err != nil {
@@ -169,9 +174,14 @@ func (w *weeklyWorker) sendReportForTeam(ctx context.Context, teamID uint, monit
 		return
 	}
 
-	dashboardURL := fmt.Sprintf("%s/dashboard", w.applicationURL)
+	teamName := fmt.Sprintf("Team #%d", teamID)
+	if integ, intErr := w.hubSDK.GetTeamIntegrations(ctx, teamID); intErr == nil && integ != nil && integ.TeamName != "" {
+		teamName = integ.TeamName
+	}
+
+	dashboardURL := fmt.Sprintf("%s/monitors", w.applicationURL)
 	tpl := &templates.WeeklyReportTemplate{
-		TeamName:          fmt.Sprintf("Team #%d", teamID),
+		TeamName:          teamName,
 		StartDate:         start.Format("Jan 02, 2006"),
 		EndDate:           end.Format("Jan 02, 2006"),
 		DashboardURL:      dashboardURL,

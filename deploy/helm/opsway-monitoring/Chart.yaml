@@ -1,0 +1,6 @@
+apiVersion: v2
+name: opsway-monitoring
+description: Opsway Monitoring BYOC Data Plane (API, Prober, Alerter + outbound opsway-relay reverse tunnel)
+type: application
+version: 0.1.0
+appVersion: "1.0.0"

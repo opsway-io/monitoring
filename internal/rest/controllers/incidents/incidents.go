@@ -174,7 +174,7 @@ func (h *Handlers) newGetIncidentOverviewResponse(incidents *[]entities.Incident
 			TeamID:      incident.TeamID,
 			MonitorID:   incident.MonitorID,
 			HeartbeatID: incident.HeartbeatID,
-			Count:       0,
+			Count:       incident.Occurrences,
 			CreatedAt:   incident.CreatedAt.Format("2006-01-02T15:04:05Z07:00"),
 		}
 	}

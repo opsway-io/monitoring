@@ -14,9 +14,14 @@ import (
 
 // ComputeOverallStatus returns ("OPERATIONAL"|"DEGRADED"|"OUTAGE"|"MAINTENANCE")
 func (h *PublicHandlers) ComputeOverallStatus(c echo.Context, domain string) (string, error) {
+	status, _, _, err := h.computeOverallStatusWithCounts(c, domain)
+	return status, err
+}
+
+func (h *PublicHandlers) computeOverallStatusWithCounts(c echo.Context, domain string) (string, int, int, error) {
 	sp, err := h.StatusPageService.GetByDomain(c.Request().Context(), domain)
 	if err != nil {
-		return "", err
+		return "", 0, 0, err
 	}
 
 	uniqueMonitors := make(map[uint]bool)
@@ -37,29 +42,34 @@ func (h *PublicHandlers) ComputeOverallStatus(c echo.Context, domain string) (st
 	}
 
 	if len(monitorIDs) == 0 {
-		return "OPERATIONAL", nil
+		return "OPERATIONAL", 0, 0, nil
 	}
 
-	// Check active maintenance first
+	activeMaintenance := 0
 	if h.MaintenanceService != nil {
-		maintenances, err := h.MaintenanceService.GetActiveByMonitorIDs(c.Request().Context(), time.Now(), monitorIDs)
-		if err == nil && len(maintenances) > 0 {
-			return "MAINTENANCE", nil
+		if maintenances, err := h.MaintenanceService.GetActiveByMonitorIDs(c.Request().Context(), time.Now(), monitorIDs); err == nil {
+			activeMaintenance = len(maintenances)
 		}
 	}
 
-	// Check active incidents
+	activeIncidents := 0
 	if h.IncidentService != nil {
-		incidents, err := h.IncidentService.GetActiveByMonitorIDs(c.Request().Context(), monitorIDs)
-		if err == nil && len(incidents) > 0 {
-			if len(incidents) >= len(monitorIDs) {
-				return "OUTAGE", nil
-			}
-			return "DEGRADED", nil
+		if incidents, err := h.IncidentService.GetActiveByMonitorIDs(c.Request().Context(), monitorIDs); err == nil {
+			activeIncidents = len(incidents)
 		}
 	}
 
-	return "OPERATIONAL", nil
+	if activeMaintenance > 0 {
+		return "MAINTENANCE", activeIncidents, activeMaintenance, nil
+	}
+	if activeIncidents > 0 {
+		if activeIncidents >= len(monitorIDs) {
+			return "OUTAGE", activeIncidents, activeMaintenance, nil
+		}
+		return "DEGRADED", activeIncidents, activeMaintenance, nil
+	}
+
+	return "OPERATIONAL", 0, 0, nil
 }
 
 func (h *PublicHandlers) GetBadgeSVG(c echo.Context) error {
@@ -167,7 +177,7 @@ func (h *PublicHandlers) GetWidgetSummary(c echo.Context) error {
 		return echo.ErrInternalServerError
 	}
 
-	status, err := h.ComputeOverallStatus(c, domain)
+	status, activeIncidents, activeMaintenance, err := h.computeOverallStatusWithCounts(c, domain)
 	if err != nil {
 		return echo.ErrInternalServerError
 	}
@@ -188,10 +198,12 @@ func (h *PublicHandlers) GetWidgetSummary(c echo.Context) error {
 	}
 
 	return c.JSON(http.StatusOK, WidgetSummaryResponse{
-		Domain:        domain,
-		Status:        status,
-		StatusColor:   statusColor,
-		StatusPageURL: statusPageURL,
+		Domain:            domain,
+		Status:            status,
+		StatusColor:       statusColor,
+		ActiveIncidents:   activeIncidents,
+		ActiveMaintenance: activeMaintenance,
+		StatusPageURL:     statusPageURL,
 	})
 }
 

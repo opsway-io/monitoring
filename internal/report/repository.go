@@ -18,6 +18,7 @@ type Repository interface {
 	Delete(ctx context.Context, teamID, reportID uint) error
 	GetIncidentStatsByTeamID(ctx context.Context, teamID uint, start, end string) (*[]entities.MonitorIncident, error)
 	GetUnresolvedIncidentMonitorIDsByTeamID(ctx context.Context, teamID uint) ([]uint, error)
+	IsWeeklyReportEnabled(ctx context.Context, teamID uint) bool
 }
 
 type RepositoryImpl struct {
@@ -83,6 +84,17 @@ func (r *RepositoryImpl) GetByID(ctx context.Context, id uint) (*entities.Report
 
 func (r *RepositoryImpl) Update(ctx context.Context, rep *entities.Report) error {
 	return r.db.WithContext(ctx).Save(rep).Error
+}
+
+func (r *RepositoryImpl) IsWeeklyReportEnabled(ctx context.Context, teamID uint) bool {
+	if r.db == nil {
+		return true
+	}
+	var setting entities.MonitoringTenantSettings
+	if err := r.db.WithContext(ctx).Where("team_id = ?", teamID).First(&setting).Error; err != nil {
+		return true // default enabled when unset
+	}
+	return setting.WeeklyReportEnabled
 }
 
 func (r *RepositoryImpl) GetIncidentStatsByTeamID(ctx context.Context, teamID uint, start, end string) (*[]entities.MonitorIncident, error) {

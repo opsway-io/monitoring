@@ -28,9 +28,8 @@ func (h *Handlers) GetPrometheusMetrics(c hs.AuthenticatedContext) error {
 		return echo.ErrBadRequest
 	}
 
-	// Verify teamId matches the one in context from ApiKey
-	ctxTeamID := c.Get("team_id")
-	if ctxTeamID != req.TeamID {
+	// Verify teamId matches the authenticated Hub identity
+	if c.TeamID == 0 || c.TeamID != req.TeamID {
 		return echo.ErrForbidden
 	}
 

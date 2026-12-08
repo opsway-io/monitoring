@@ -88,7 +88,7 @@ func (s *ServiceImpl) UpsertIngress(ctx context.Context, domain string) error {
 										Service: &networkingv1.IngressServiceBackend{
 											Name: "backend-api",
 											Port: networkingv1.ServiceBackendPort{
-												Number: 80,
+												Number: 8080,
 											},
 										},
 									},

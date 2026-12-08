@@ -59,6 +59,7 @@ func (s *ServiceImpl) Probe(ctx context.Context, url string, scriptJSON string, 
 		chromedp.Navigate(url),
 	}
 
+	var lastScreenshot []byte
 	for idx, a := range actions {
 		actName := strings.ToLower(a.Action)
 		switch actName {
@@ -98,8 +99,7 @@ func (s *ServiceImpl) Probe(ctx context.Context, url string, scriptJSON string, 
 		case "evaluate", "eval":
 			tasks = append(tasks, chromedp.Evaluate(a.Value, nil))
 		case "screenshot":
-			var buf []byte
-			tasks = append(tasks, chromedp.CaptureScreenshot(&buf))
+			tasks = append(tasks, chromedp.CaptureScreenshot(&lastScreenshot))
 		}
 	}
 
@@ -108,11 +108,15 @@ func (s *ServiceImpl) Probe(ctx context.Context, url string, scriptJSON string, 
 	}
 
 	duration := time.Since(start)
+	bodyMsg := "OK: Synthetic browser journey completed successfully"
+	if len(lastScreenshot) > 0 {
+		bodyMsg = fmt.Sprintf("OK: Synthetic browser journey completed (captured screenshot: %d bytes)", len(lastScreenshot))
+	}
 
 	res := &http.Result{
 		Response: http.Response{
 			StatusCode: 200,
-			Body:       []byte("OK: Synthetic browser journey completed successfully"),
+			Body:       []byte(bodyMsg),
 		},
 		Timing: http.Timing{
 			Phases: http.TimingPhases{

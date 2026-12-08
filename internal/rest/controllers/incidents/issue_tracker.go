@@ -60,6 +60,33 @@ func (h *Handlers) CreateIncidentIssue(c hs.AuthenticatedContext) error {
 		body = fmt.Sprintf("Opsway incident #%d triggered at %s.", in.ID, in.CreatedAt.Format("2006-01-02T15:04:05Z07:00"))
 	}
 
+	// Hydrate missing credentials from Hub team integrations when UI posts only { provider }.
+	if h.HubSDK != nil {
+		if integ, intErr := h.HubSDK.GetTeamIntegrations(ctx, req.TeamID); intErr == nil && integ != nil {
+			if req.Owner == "" {
+				req.Owner = integ.GitHubOwner
+			}
+			if req.Repo == "" {
+				req.Repo = integ.GitHubRepo
+			}
+			if req.Token == "" {
+				req.Token = integ.GitHubToken
+			}
+			if req.BaseURL == "" {
+				req.BaseURL = integ.JiraBaseURL
+			}
+			if req.Email == "" {
+				req.Email = integ.JiraEmail
+			}
+			if req.APIToken == "" {
+				req.APIToken = integ.JiraAPIToken
+			}
+			if req.ProjectKey == "" {
+				req.ProjectKey = integ.JiraProjectKey
+			}
+		}
+	}
+
 	tracker := issuetracker.NewClient()
 	var created *issuetracker.CreatedIssue
 

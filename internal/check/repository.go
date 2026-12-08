@@ -3,6 +3,8 @@ package check
 import (
 	"context"
 	"errors"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gofrs/uuid"
@@ -351,18 +353,55 @@ func (r *RepositoryImpl) GetMonitorUptimesByMonitorIDs(ctx context.Context, team
 
 func (r *RepositoryImpl) GetMonitorIDAndAssertions(ctx context.Context, teamID uint, monitorID uint, assertions []string) (*[]Check, error) {
 	var checks []Check
-	err := r.db.WithContext(
-		ctx,
-	).Where(
+	q := r.db.WithContext(ctx).Where(
 		Check{
 			TeamID:    uint64(teamID),
 			MonitorID: uint64(monitorID),
 		},
-	).Where("assertion = ?", assertions[0]).Order(
-		"created_at desc",
-	).Find(
-		&checks,
-	).Error
+	)
+	if len(assertions) > 0 {
+		parts := strings.Fields(assertions[0])
+		if len(parts) >= 3 {
+			src := strings.ToUpper(parts[0])
+			op := strings.ToUpper(parts[1])
+			target := strings.Join(parts[2:], " ")
+			switch src {
+			case "STATUS_CODE":
+				if code, convErr := strconv.Atoi(target); convErr == nil {
+					// Failed checks are those that violate the assertion
+					switch op {
+					case "EQUAL", "==", "=":
+						q = q.Where("status_code != ?", code)
+					case "NOT_EQUAL", "!=":
+						q = q.Where("status_code = ?", code)
+					case "GREATER_THAN", ">":
+						q = q.Where("status_code <= ?", code)
+					case "LESS_THAN", "<":
+						q = q.Where("status_code >= ?", code)
+					default:
+						q = q.Where("status_code >= 400 OR status_code = 0")
+					}
+				}
+			case "RESPONSE_TIME":
+				if ms, convErr := strconv.ParseInt(target, 10, 64); convErr == nil {
+					ns := ms * int64(time.Millisecond)
+					switch op {
+					case "LESS_THAN", "<":
+						q = q.Where("timing_total >= ?", ns)
+					case "GREATER_THAN", ">":
+						q = q.Where("timing_total <= ?", ns)
+					default:
+						q = q.Where("timing_total >= ?", ns)
+					}
+				}
+			default:
+				q = q.Where("status_code >= 400 OR status_code = 0")
+			}
+		} else {
+			q = q.Where("status_code >= 400 OR status_code = 0")
+		}
+	}
+	err := q.Order("created_at desc").Limit(100).Find(&checks).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return &[]Check{}, nil
@@ -388,7 +427,7 @@ func (r *RepositoryImpl) GetByTeamIDMonitorsUptime(ctx context.Context, teamID u
 	).Table("checks").Select(`
 		monitor_id, 
 		url,
-		count(status_code <= 400) / count(status_code) * 100 as uptime_percentage, 
+		countIf(status_code > 0 AND status_code <= 400) / count(status_code) * 100 as uptime_percentage, 
 		avg(timing_total/1000000) as average_response_time, 
 		toString(toMonth(created_at)) as date`).
 		Where("team_id = ?", teamID).

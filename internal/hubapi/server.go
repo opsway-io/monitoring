@@ -306,7 +306,7 @@ func (s *Server) registerRoutes() {
 		if statusPageBaseURL == "" {
 			statusPageBaseURL = "https://status.opsway.eu"
 		}
-		emailSender := email.NewConsoleSender()
+		emailSender := email.NewSenderFromEnv(s.logger.WithField("component", "email"))
 		ctrlStatusPages.RegisterPublic(
 			v1Public,
 			s.logger.WithField("controller", "statuspages_public"),
