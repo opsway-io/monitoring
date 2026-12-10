@@ -10,7 +10,12 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-const LifecycleStreamName = "hub.lifecycle"
+const (
+	LifecycleStreamName    = "hub.lifecycle"
+	lifecyclePELMinIdle    = 2 * time.Minute
+	lifecyclePELInterval   = 1 * time.Minute
+	lifecycleMaxDeliveries = int64(5)
+)
 
 type LifecycleHandlers struct {
 	OnTeamDeleted        func(ctx context.Context, teamID uint, tenant string) error
@@ -21,9 +26,10 @@ type LifecycleHandlers struct {
 
 // SubscribeLifecycle starts:
 // 1. A durable shared Redis Streams consumer group ("product-<productGroup>") for destructive
-//    once-per-product hooks (hub.team.deleted, hub.user.deleted), only ACKing on success.
-// 2. A per-instance consumer loop (using consumerName as an independent group) for local
-//    in-memory cache invalidation (hub.entitlement.changed, hub.apikey.revoked) so EVERY replica
+//    once-per-product hooks (hub.team.deleted, hub.user.deleted), only ACKing on success,
+//    plus a periodic XAUTOCLAIM PEL recovery loop so crashed handlers retry cleanly up to a max delivery cap.
+// 2. A per-instance tailer (XREAD) for local in-memory cache invalidation
+//    (hub.entitlement.changed, hub.apikey.revoked, hub.team.deleted) so EVERY replica
 //    immediately evicts its cache on multi-replica deployments.
 func (c *Client) SubscribeLifecycle(ctx context.Context, rdb *redis.Client, productGroup string, consumerName string, handlers LifecycleHandlers) {
 	if rdb == nil || strings.TrimSpace(productGroup) == "" {
@@ -37,10 +43,19 @@ func (c *Client) SubscribeLifecycle(ctx context.Context, rdb *redis.Client, prod
 
 	// Durable shared consumer for destructive lifecycle actions (team/user deletion).
 	go func() {
+		// Reclaim any idle pending messages from crashed peers on startup.
+		c.reclaimPendingLifecycle(ctx, rdb, sharedGroup, consumerName, lifecyclePELMinIdle, lifecycleMaxDeliveries, handlers)
+		lastReclaim := time.Now()
+
 		for {
 			if ctx.Err() != nil {
 				return
 			}
+			if time.Since(lastReclaim) >= lifecyclePELInterval {
+				c.reclaimPendingLifecycle(ctx, rdb, sharedGroup, consumerName, lifecyclePELMinIdle, lifecycleMaxDeliveries, handlers)
+				lastReclaim = time.Now()
+			}
+
 			streams, err := rdb.XReadGroup(ctx, &redis.XReadGroupArgs{
 				Group:    sharedGroup,
 				Consumer: consumerName,
@@ -57,16 +72,7 @@ func (c *Client) SubscribeLifecycle(ctx context.Context, rdb *redis.Client, prod
 
 			for _, st := range streams {
 				for _, msg := range st.Messages {
-					rawPayload, _ := msg.Values["payload"].(string)
-					var evt LifecycleEvent
-					if jsonErr := json.Unmarshal([]byte(rawPayload), &evt); jsonErr != nil {
-						// Malformed payload cannot be retried meaningfully.
-						_ = rdb.XAck(ctx, LifecycleStreamName, sharedGroup, msg.ID).Err()
-						continue
-					}
-					if err := c.handleDurableEvent(ctx, evt, handlers); err == nil {
-						_ = rdb.XAck(ctx, LifecycleStreamName, sharedGroup, msg.ID).Err()
-					}
+					c.processDurableMessage(ctx, rdb, sharedGroup, msg, handlers)
 				}
 			}
 		}
@@ -104,6 +110,72 @@ func (c *Client) SubscribeLifecycle(ctx context.Context, rdb *redis.Client, prod
 	}()
 }
 
+func (c *Client) processDurableMessage(ctx context.Context, rdb *redis.Client, sharedGroup string, msg redis.XMessage, handlers LifecycleHandlers) {
+	rawPayload, _ := msg.Values["payload"].(string)
+	var evt LifecycleEvent
+	if jsonErr := json.Unmarshal([]byte(rawPayload), &evt); jsonErr != nil {
+		// Malformed payload cannot be retried meaningfully.
+		_ = rdb.XAck(ctx, LifecycleStreamName, sharedGroup, msg.ID).Err()
+		return
+	}
+	if err := c.handleDurableEvent(ctx, evt, handlers); err == nil {
+		_ = rdb.XAck(ctx, LifecycleStreamName, sharedGroup, msg.ID).Err()
+	}
+}
+
+// reclaimPendingLifecycle runs XAUTOCLAIM to recover messages idle in the PEL longer than minIdle,
+// enforcing a maxDeliveries cap so poison messages do not loop indefinitely.
+func (c *Client) reclaimPendingLifecycle(
+	ctx context.Context,
+	rdb *redis.Client,
+	sharedGroup string,
+	consumerName string,
+	minIdle time.Duration,
+	maxDeliveries int64,
+	handlers LifecycleHandlers,
+) {
+	if rdb == nil || ctx.Err() != nil {
+		return
+	}
+	start := "0-0"
+	for iterations := 0; iterations < 20; iterations++ {
+		if ctx.Err() != nil {
+			return
+		}
+		msgs, nextStart, err := rdb.XAutoClaim(ctx, &redis.XAutoClaimArgs{
+			Stream:   LifecycleStreamName,
+			Group:    sharedGroup,
+			Consumer: consumerName,
+			MinIdle:  minIdle,
+			Start:    start,
+			Count:    20,
+		}).Result()
+		if err != nil {
+			return
+		}
+		for _, msg := range msgs {
+			if maxDeliveries > 0 {
+				if pending, pErr := rdb.XPendingExt(ctx, &redis.XPendingExtArgs{
+					Stream: LifecycleStreamName,
+					Group:  sharedGroup,
+					Start:  msg.ID,
+					End:    msg.ID,
+					Count:  1,
+				}).Result(); pErr == nil && len(pending) > 0 && pending[0].RetryCount > maxDeliveries {
+					// Exceeded max delivery cap — ACK poison entry so PEL does not stall.
+					_ = rdb.XAck(ctx, LifecycleStreamName, sharedGroup, msg.ID).Err()
+					continue
+				}
+			}
+			c.processDurableMessage(ctx, rdb, sharedGroup, msg, handlers)
+		}
+		if nextStart == "0-0" || nextStart == "" || len(msgs) == 0 {
+			return
+		}
+		start = nextStart
+	}
+}
+
 func (c *Client) handleCacheInvalidation(ctx context.Context, evt LifecycleEvent, handlers LifecycleHandlers) {
 	tenant := evt.Tenant
 	if tenant == "" && evt.TeamID > 0 {
@@ -119,6 +191,9 @@ func (c *Client) handleCacheInvalidation(ctx context.Context, evt LifecycleEvent
 		}
 	case "hub.apikey.revoked":
 		c.InvalidateAPIKeyPrefix(evt.KeyPrefix)
+		if tenant != "" && evt.KeyPrefix == "" {
+			c.InvalidateTenant(tenant)
+		}
 		if handlers.OnAPIKeyRevoked != nil {
 			_ = handlers.OnAPIKeyRevoked(ctx, evt)
 		}

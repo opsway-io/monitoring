@@ -141,3 +141,20 @@ type LifecycleEvent struct {
 	Metadata  map[string]interface{} `json:"metadata,omitempty"`
 	Timestamp time.Time              `json:"timestamp"`
 }
+
+type AgentEventPayload struct {
+	TeamID         uint                   `json:"teamId"`
+	Product        string                 `json:"product"`
+	TriggerType    string                 `json:"triggerType"`
+	TriggerRuleID  *uint                  `json:"triggerRuleId,omitempty"`
+	TriggerSource  string                 `json:"triggerSource,omitempty"`
+	ServiceName    string                 `json:"serviceName"`
+	Title          string                 `json:"title"`
+	Summary        string                 `json:"summary"`
+	UserPrompt     string                 `json:"userPrompt,omitempty"`
+	IncidentID     *uint                  `json:"incidentId,omitempty"`
+	MonitorID      *uint                  `json:"monitorId,omitempty"`
+	CreateIncident bool                   `json:"createIncident,omitempty"`
+	Force          bool                   `json:"force,omitempty"`
+	Metadata       map[string]interface{} `json:"metadata,omitempty"`
+}

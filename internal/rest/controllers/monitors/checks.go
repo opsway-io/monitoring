@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/gofrs/uuid"
@@ -16,6 +17,47 @@ import (
 	hs "github.com/opsway-io/monitoring/internal/rest/handlers"
 	"github.com/opsway-io/monitoring/internal/rest/helpers"
 )
+
+const defaultForecasterAPIURL = "http://forecaster-api.backend.svc.cluster.local:8000"
+
+var forecasterHTTPClient = &http.Client{Timeout: 5 * time.Second}
+
+func forecasterInternalKey() string {
+	if k := strings.TrimSpace(os.Getenv("OPSWAY_HUB_INTERNAL_KEY")); k != "" {
+		return k
+	}
+	return strings.TrimSpace(os.Getenv("AGENT_API_KEY"))
+}
+
+func postForecasterJSON(path string, reqBody []byte) (*http.Response, error) {
+	forecasterURL := strings.TrimRight(strings.TrimSpace(os.Getenv("FORECASTER_API_URL")), "/")
+	if forecasterURL == "" {
+		forecasterURL = defaultForecasterAPIURL
+	}
+	internalKey := forecasterInternalKey()
+
+	doPost := func(targetURL string) (*http.Response, error) {
+		req, err := http.NewRequest(http.MethodPost, targetURL, bytes.NewReader(reqBody))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if internalKey != "" {
+			req.Header.Set("Authorization", "Bearer "+internalKey)
+		}
+		return forecasterHTTPClient.Do(req)
+	}
+
+	resp, err := doPost(forecasterURL + path)
+	if err != nil {
+		// Fallback to localhost if running outside cluster/docker network
+		resp, err = doPost("http://localhost:8000" + path)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return resp, nil
+}
 
 type ForecasterTimingMetric struct {
 	ResponseTime     float64 `json:"response_time"`
@@ -67,20 +109,9 @@ func getChecksAnomalies(teamID uint, monitorID uint, checks *[]check.Check) ([]b
 		return nil, err
 	}
 
-	forecasterURL := os.Getenv("FORECASTER_API_URL")
-	if forecasterURL == "" {
-		forecasterURL = "http://forecaster-api:8000"
-	}
-	url := fmt.Sprintf("%s/predict", forecasterURL)
-
-	resp, err := http.Post(url, "application/json", bytes.NewBuffer(reqBody))
+	resp, err := postForecasterJSON("/predict", reqBody)
 	if err != nil {
-		// Fallback to localhost if running outside docker network
-		url = "http://localhost:8000/predict"
-		resp, err = http.Post(url, "application/json", bytes.NewBuffer(reqBody))
-		if err != nil {
-			return nil, err
-		}
+		return nil, err
 	}
 	defer resp.Body.Close()
 

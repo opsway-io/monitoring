@@ -1,12 +1,10 @@
 package monitors
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -43,20 +41,9 @@ func getMetricsPredictions(teamID uint, monitorID uint, metrics *[]check.AggMetr
 		return nil, err
 	}
 
-	forecasterURL := os.Getenv("FORECASTER_API_URL")
-	if forecasterURL == "" {
-		forecasterURL = "http://forecaster-api.backend.svc.cluster.local:8000"
-	}
-	url := fmt.Sprintf("%s/predict", forecasterURL)
-
-	resp, err := http.Post(url, "application/json", bytes.NewBuffer(reqBody))
+	resp, err := postForecasterJSON("/predict", reqBody)
 	if err != nil {
-		// Fallback to localhost if running outside docker network
-		url = "http://localhost:8000/predict"
-		resp, err = http.Post(url, "application/json", bytes.NewBuffer(reqBody))
-		if err != nil {
-			return nil, err
-		}
+		return nil, err
 	}
 	defer resp.Body.Close()
 
@@ -97,19 +84,9 @@ func getMetricsForecast(teamID uint, monitorID uint, timestamps []string) (*Fore
 		return nil, err
 	}
 
-	forecasterURL := os.Getenv("FORECASTER_API_URL")
-	if forecasterURL == "" {
-		forecasterURL = "http://forecaster-api.backend.svc.cluster.local:8000"
-	}
-	url := fmt.Sprintf("%s/forecast", forecasterURL)
-
-	resp, err := http.Post(url, "application/json", bytes.NewBuffer(reqBody))
+	resp, err := postForecasterJSON("/forecast", reqBody)
 	if err != nil {
-		url = "http://localhost:8000/forecast"
-		resp, err = http.Post(url, "application/json", bytes.NewBuffer(reqBody))
-		if err != nil {
-			return nil, err
-		}
+		return nil, err
 	}
 	defer resp.Body.Close()
 

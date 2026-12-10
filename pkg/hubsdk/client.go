@@ -52,12 +52,27 @@ func (c *Client) InternalKey() string {
 	return c.internalKey
 }
 
+func (c *Client) HubURL() string {
+	return c.hubURL
+}
+
 func (c *Client) InvalidateTenant(tenant string) {
+	tenant = strings.TrimSpace(tenant)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if tenant == "" {
+		c.quotaCache = map[string]cachedQuota{}
+		c.apiKeyCache = map[string]cachedAPIKey{}
+		return
+	}
 	for k := range c.quotaCache {
 		if strings.HasPrefix(k, tenant+":") {
 			delete(c.quotaCache, k)
+		}
+	}
+	for k, entry := range c.apiKeyCache {
+		if entry.resp.Tenant == tenant || (entry.resp.TeamID > 0 && fmt.Sprintf("team_%d", entry.resp.TeamID) == tenant) {
+			delete(c.apiKeyCache, k)
 		}
 	}
 }
@@ -205,6 +220,30 @@ func (c *Client) DispatchNotification(ctx context.Context, env NotificationEnvel
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
 		return fmt.Errorf("hubsdk: notification dispatch returned %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func (c *Client) EmitAgentEvent(ctx context.Context, payload AgentEventPayload) error {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.hubURL+"/v1/internal/agent-events", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if c.internalKey != "" {
+		req.Header.Set("Authorization", "Bearer "+c.internalKey)
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return fmt.Errorf("hubsdk: agent event dispatch returned %d", resp.StatusCode)
 	}
 	return nil
 }

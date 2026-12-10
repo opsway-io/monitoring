@@ -1,6 +1,7 @@
 package hubsdk
 
 import (
+	"crypto/subtle"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -37,7 +38,7 @@ func (c *Client) AuthMiddleware() echo.MiddlewareFunc {
 			}
 
 			// 1. Internal service-to-service token
-			if c.internalKey != "" && token == c.internalKey {
+			if c.internalKey != "" && subtle.ConstantTimeCompare([]byte(token), []byte(c.internalKey)) == 1 {
 				tenant := strings.TrimSpace(ctx.Request().Header.Get("X-Opsway-Tenant-ID"))
 				teamID := parseTeamFromTenant(tenant)
 				if teamID == 0 {
@@ -117,7 +118,7 @@ func RequireProduct(product string) echo.MiddlewareFunc {
 				if err != nil {
 					return echo.ErrBadRequest
 				}
-				if id.TeamID != 0 && uint(parsed) != id.TeamID {
+				if id.AuthMethod != "internal" && id.TeamID != 0 && uint(parsed) != id.TeamID {
 					return echo.ErrForbidden
 				}
 			}

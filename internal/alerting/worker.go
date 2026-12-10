@@ -142,6 +142,52 @@ func (w *worker) incidentDashboardURL(incID uint) string {
 	return fmt.Sprintf("%s/incidents/%d", base, incID)
 }
 
+func classifyAgentTriggerType(inc *entities.Incident) string {
+	if inc != nil && strings.Contains(strings.ToLower(inc.Title), "anomaly") {
+		return "monitoring.latency_anomaly"
+	}
+	return "monitoring.target_down"
+}
+
+func (w *worker) emitAgentEventAsync(inc *entities.Incident, monitorName, title, body string) {
+	if w.hubSDK == nil || inc == nil || inc.TeamID == 0 || inc.Resolved {
+		return
+	}
+	incID := inc.ID
+	serviceName := strings.TrimSpace(monitorName)
+	if serviceName == "" {
+		serviceName = strings.TrimSpace(inc.Title)
+	}
+	payload := hubsdk.AgentEventPayload{
+		TeamID:        inc.TeamID,
+		Product:       "monitoring",
+		TriggerType:   classifyAgentTriggerType(inc),
+		TriggerSource: "MONITORING_ALERTER",
+		ServiceName:   serviceName,
+		Title:         title,
+		Summary:       body,
+		IncidentID:    &incID,
+		MonitorID:     inc.MonitorID,
+		Metadata: map[string]interface{}{
+			"incidentId":  inc.ID,
+			"monitorId":   inc.MonitorID,
+			"monitorName": monitorName,
+			"incidentUrl": w.incidentDashboardURL(inc.ID),
+		},
+	}
+	go func() {
+		evCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := w.hubSDK.EmitAgentEvent(evCtx, payload); err != nil {
+			w.logger.WithError(err).WithFields(logrus.Fields{
+				"incidentId":  inc.ID,
+				"teamId":      inc.TeamID,
+				"triggerType": payload.TriggerType,
+			}).Warn("failed to emit monitoring agent event to Hub")
+		}
+	}()
+}
+
 func (w *worker) processIncidentCreated(ctx context.Context, payload []byte) {
 	var ev events.IncidentCreatedEvent
 	if err := json.Unmarshal(payload, &ev); err != nil {
@@ -159,6 +205,18 @@ func (w *worker) processIncidentCreated(ctx context.Context, payload []byte) {
 			monitorName = m.Name
 		}
 	}
+
+	title := fmt.Sprintf("Incident Opened: %s", inc.Title)
+	if monitorName != "" {
+		title = fmt.Sprintf("[%s] %s", monitorName, inc.Title)
+	}
+	body := fmt.Sprintf("Incident #%d opened.", inc.ID)
+	if inc.Description != nil && *inc.Description != "" {
+		body = *inc.Description
+	}
+
+	// Emit autonomous investigation trigger to Opsway Hub (non-blocking so alerting is never slowed down).
+	w.emitAgentEventAsync(inc, monitorName, title, body)
 
 	rules, err := w.alertService.GetAllByTeamID(ctx, inc.TeamID)
 	if err != nil {
@@ -204,15 +262,6 @@ func (w *worker) processIncidentCreated(ctx context.Context, payload []byte) {
 				Status:       entities.JobStatusPending,
 			})
 		}
-	}
-
-	title := fmt.Sprintf("Incident Opened: %s", inc.Title)
-	if monitorName != "" {
-		title = fmt.Sprintf("[%s] %s", monitorName, inc.Title)
-	}
-	body := fmt.Sprintf("Incident #%d opened.", inc.ID)
-	if inc.Description != nil && *inc.Description != "" {
-		body = *inc.Description
 	}
 
 	if w.hubSDK != nil {

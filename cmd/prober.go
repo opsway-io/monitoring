@@ -43,6 +43,7 @@ import (
 type ForecasterConfig struct {
 	Enabled                 bool
 	URL                     string
+	InternalKey             string
 	AnomalyStreakThreshold  int64
 	AnomalyResolveThreshold int64
 	AnomalyCooldownSeconds  int
@@ -118,9 +119,14 @@ func runProber(cmd *cobra.Command, args []string) {
 	if !strings.HasSuffix(fcPredictURL, "/predict") {
 		fcPredictURL += "/predict"
 	}
+	fcInternalKey := strings.TrimSpace(envOrDefault("OPSWAY_HUB_INTERNAL_KEY", ""))
+	if fcInternalKey == "" {
+		fcInternalKey = strings.TrimSpace(envOrDefault("AGENT_API_KEY", ""))
+	}
 	fcConf := ForecasterConfig{
 		Enabled:                 fcEnabled,
 		URL:                     fcPredictURL,
+		InternalKey:             fcInternalKey,
 		AnomalyStreakThreshold:  int64(envIntOrDefault("FORECASTER_STREAK_THRESHOLD", 5)),
 		AnomalyResolveThreshold: int64(envIntOrDefault("FORECASTER_RESOLVE_THRESHOLD", 5)),
 		AnomalyCooldownSeconds:  envIntOrDefault("FORECASTER_COOLDOWN_SECONDS", 900),
@@ -1078,6 +1084,9 @@ func checkAnomaly(ctx context.Context, cfg ForecasterConfig, teamID uint, monito
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if cfg.InternalKey != "" {
+		req.Header.Set("Authorization", "Bearer "+cfg.InternalKey)
+	}
 
 	client := &xhttp.Client{
 		Timeout: 1 * time.Second,
